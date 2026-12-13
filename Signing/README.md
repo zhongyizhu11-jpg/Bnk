@@ -1,9 +1,9 @@
 # iWAN Mobile 本地开发签名
 
-此工具仅针对 Bnk 的 283c7b6 构建。下载原始 iWAN-unsigned.ipa 与 Signing 目录，使用 macOS、Python 3 和 Xcode 命令行工具。签名过程无需将证书或私钥上传至 GitHub。普通自建证书无法授权 iPhone 上的 Packet Tunnel。先核对原包摘要和七个目标。
+此工具仅针对 Bnk 的 2c08842 构建。下载原始 iWAN-2c08842-unsigned.ipa 与 Signing 目录，使用 macOS、Python 3 和 Xcode 命令行工具。签名过程无需将证书或私钥上传至 GitHub。普通自建证书无法授权 iPhone 上的 Packet Tunnel。先核对原包摘要和七个目标。
 
 ```bash
-python3 Signing/resign.py iWAN-unsigned.ipa --check
+python3 Signing/resign.py iWAN-2c08842-unsigned.ipa --check
 security find-identity -v -p codesigning
 ```
 
@@ -22,7 +22,7 @@ security find-identity -v -p codesigning
 主程序和 Intents 共用 iCloud.com.example.iwan。没有组播或 Wi-Fi 授权时，依赖这些权限的功能受限。配置本机 shell 变量后运行以下命令。IDENTITY 为上面 security 输出的开发证书 40 位 SHA-1 指纹。
 
 ```bash
-python3 Signing/resign.py iWAN-unsigned.ipa --profiles "$HOME/iwan-profiles" \
+python3 Signing/resign.py iWAN-2c08842-unsigned.ipa --profiles "$HOME/iwan-profiles" \
   --base "$BUNDLE_BASE" --team "$TEAM_ID" --udid "$DEVICE_UDID" --identity "$IDENTITY"
 ```
 

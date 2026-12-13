@@ -9,3 +9,14 @@ python3 verify_config.py /path/to/sing-box 读取 Swift 内嵌模板，由 Pytho
 
 ## GitHub Actions
 首次获取请运行 git clone --recursive https://github.com/zhongyizhu11-jpg/Bnk.git 。检查工作流在 macOS 上编译未签名的 iPhone 应用并检查扩展。构建通过仅表示编译成功。签名导出在本地进行，不要提交证书、设备信息或订阅。
+
+## 2c08842 开发构建
+从「新建配置」选择本地空白文件，启用双跳代理，在自定义分流规则内按行输入。DNS 先接管，其后按顺序首次命中，接着可选局域网直连，其他连接走双跳。ENTRY 仅为 Shadowsocks 首跳，不能提供派网认证。
+
+```
+DOMAIN-SUFFIX,example.org,REJECT
+DST-PORT,443,CHAIN
+NETWORK,udp,ENTRY
+```
+
+支持 DOMAIN、DOMAIN-SUFFIX、DOMAIN-KEYWORD、IP-CIDR、IP-CIDR6、SRC-IP-CIDR、SRC-PORT、DST-PORT、NETWORK。动作可选 DIRECT、ENTRY、CHAIN、REJECT、REJECT-DROP。快速输入上限 256 KiB。域名规则依赖核心能识别目标域名。配置文件仍包含明文节点密码，不要公开分享。应用侧更新订阅时若收到重载错误，会尝试恢复原配置；断电、进程退出和真机网络恢复尚未验证。开发签名见 Signing/README.md。正式验收见 docs/验收.md。
