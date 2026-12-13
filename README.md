@@ -38,3 +38,7 @@ swiftc ApplicationLibrary/Views/Profile/ChainRules.swift ApplicationLibrary/View
 
 ## Linux 网关
 [部署说明](apps/linux/README.md) · 派网 Linux 客户端、按接口绑定的 sing-box、Stash 配置导出。测试包不含商用客户端或账号，安装时核验厂商压缩包 SHA-256。不得把服务端配置、真实节点密码或生成的 YAML 提交到公开仓库。
+
+## 多客户端网关与混合链路
+Linux 已加入中文管理面板和独立订阅入口，见 [安装及格式支持表](apps/linux/README.md)。生成的各客户端文件共享节点清单，代理凭据与派网登录分开。面板不应对公网开放。
+iOS 54b931f 增加 VLESS、VMess 和 Trojan TLS 链接导入与可选 Fake-IP。仅支持指定的 IP 节点及 TCP、WebSocket 选项，不支持直接导入任意第三方配置。上面的 Swift 测试现在还会输出 12 组混合配置，loopback.py 需要 OpenSSL 及 sing-box，另使用回环端口 31711、31801–31803。回环测试验证混合链路 TCP/UDP 与 A/AAAA 虚拟地址，不是公网或真机验收。

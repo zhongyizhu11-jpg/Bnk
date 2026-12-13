@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>iWAN · 网关管理</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f5f9;color:#192b43;font:15px/1.6 system-ui,-apple-system,sans-serif}header{background:#102439;color:white}header>div,main{width:min(1120px,93%);margin:auto}header>div,.flex,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header>div{height:76px}.logo{font-size:23px;letter-spacing:-1px}.logo:before{display:inline-block;content:'';vertical-align:-2px;width:19px;height:19px;border:4px solid #4cd8c1;transform:rotate(45deg);border-radius:7px;margin-right:13px}header small{color:#afc2d3}main{padding:30px 0}.push{margin-left:auto}nav{border-bottom:1px solid #d6e0eb;margin-bottom:24px}button,input,select{font:inherit;border:1px solid #d1dbe6;border-radius:8px;padding:9px 14px;background:white;color:inherit;max-width:100%}button{cursor:pointer;font-weight:550}button:hover{filter:brightness(.95)}button:disabled{opacity:.5;cursor:default}button.primary{background:#076b62;color:white;border-color:#076b62}button.red{color:#ac3938}nav button,header button{border:0;background:none}nav button{border-bottom:3px solid transparent;border-radius:0;padding:12px}nav .active{color:#08685d;border-color:#08796f}h1,h2,h3,p{margin:0 0 10px}h1{font-size:25px}h2{font-size:19px}small,.muted{color:#60738a;font-size:13px}.card,dialog{background:white;border:1px solid #e0e7ef;border-radius:15px;padding:22px;box-shadow:0 3px 12px #293e5505}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:18px 0 24px}.stats strong{font-size:26px;display:block;font-variant-numeric:tabular-nums}.stats .card:nth-child(2){background:#e1f5f0;color:#09675c}.badge{display:inline-block;font-size:12px;padding:4px 10px;border-radius:12px;background:#eef1f5;color:#56677a}.ok{background:#d8f5e9;color:#06685c}.row{margin:12px 0}.row h3{margin:0}.row button{font-size:13px;padding:6px 10px}.row p{overflow-wrap:anywhere;margin-top:12px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:14px 0}label{font-size:13px;color:#425773;display:block;min-width:0}input,select{display:block;width:100%;font-size:15px;color:#192b43;margin-top:5px}dialog{width:min(580px,95vw);max-height:94dvh;color:inherit}dialog::backdrop{background:#0f243e80}.empty{padding:54px 22px;text-align:center}.notice{background:#fff3dc;border-radius:8px;padding:11px 15px;color:#794d0a;margin:12px 0;font-size:14px}#login{max-width:440px;margin:11vh auto}#login button{width:100%;margin-top:18px}#toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:#162f47;color:white;border-radius:12px;padding:12px 20px;width:max-content;max-width:92vw;z-index:2}[hidden]{display:none!important}@media(max-width:620px){header small{display:none}.card{padding:15px}.stats{gap:7px}.stats .card{padding:12px}.stats strong{font-size:20px}.grid{grid-template-columns:1fr}h1{font-size:21px}.flex{gap:8px}.row .push{margin-left:0;width:100%}main{padding-top:14px}}
+</style>
+<header><div><b class="logo">iWAN</b><span>网关管理</span><small>Linux</small><button class="push" id="logout" hidden>退出管理</button></div></header>
+<main>
+<form id="login" class="card"><h1>登录网关</h1><p class="muted">通过 SSH 隧道访问。管理密钥只在当前页面使用。</p><label>管理密钥<input id="key" type="password" autocomplete="off" required></label><button class="primary">登录</button></form>
+<div id="app" hidden>
+<nav><button class="active" id="routesTab">线路管理</button><button id="exportTab">客户端与订阅</button><small class="push" id="stamp"></small></nav>
+<section id="routes"><div class="flex"><h1>专线与代理</h1><button id="refresh" class="push">刷新</button><button id="add" class="primary">＋ 新增线路</button></div>
+<div class="stats"><div class="card"><small>已配置</small><strong id="total">—</strong></div><div class="card"><small>接口就绪</small><strong id="ready">—</strong></div><div class="card"><small>代理进程</small><strong id="active">—</strong></div></div>
+<p class="muted">接口状态和流量来自 Linux 网卡。接口就绪不代表公网出口或 UDP 已验证。</p>
+<div id="rows"></div></section>
+<section id="exports" hidden>
+<h1>客户端与订阅</h1><p class="muted">多个客户端共用同一份线路清单。各客户端分别选择出口，策略不会跨设备同步。</p>
+<div class="card"><h2>导出节点</h2><div class="grid"><label>客户端或格式<select id="fmt"></select></label><label>订阅服务 HTTPS 地址（可选）<input id="base" placeholder="https://sub.example.com" autocomplete="off"></label></div>
+<p id="hint"></p><div class="flex"><button class="primary" id="download">下载文件</button><button id="copy">复制订阅地址</button></div>
+<p class="notice">订阅和文件内含代理密码。只通过可信渠道传输。使用订阅前需单独部署 HTTPS 反向代理，仅开放订阅端口的 /sub/ 路径。</p>
+<p class="muted">多条线路的 Stash 和 Mihomo 配置包含自动测速策略，会访问 www.gstatic.com。sing-box 完整配置接管系统流量并使用 Cloudflare DoH。其他格式请按客户端用途导入。</p></div>
+<div class="card row"><h2>访问管理</h2><p>重置后，所有客户端的旧链接立即失效。已下载的节点仍可使用，如需撤销请同时更换对应线路的代理密码。</p><button id="rotate" class="red">重置所有订阅链接</button></div>
+</section></div></main>
+<dialog id="edit"><form id="config"><div class="flex"><h2 id="title">新增线路</h2><button class="push" type="button" id="close">关闭</button></div>
+<div class="grid">
+<label>隧道接口<input name="name" pattern="iwan[0-9]{1,4}" required></label>
+<label>服务器 IP<input name="server" required></label>
+<label>派网 UDP 端口<input name="port" type="number" min="1" max="65535" required></label>
+<label>路径标签 srlinks<input name="srlinks" type="number" min="1" max="65535" required></label>
+<label>隧道用户名<input name="username" autocomplete="off"></label>
+<label>隧道密码<input type="password" name="password" autocomplete="new-password"></label>
+<label>MTU（与对端一致）<input name="mtu" type="number" min="1280" max="1500" required></label>
+<label>隧道加密<select name="encrypt"><option value="1">启用</option><option value="0">不启用</option></select></label>
+<label>SR 密钥（可选）<input name="srpassword" type="password" autocomplete="new-password"></label>
+<label>客户端连接的公网 IP<input name="public" required></label>
+<label>VPS 本地监听 IP<input name="listen" required></label>
+<label>代理端口<input name="listen_port" type="number" min="1024" max="65535" required></label>
+</div>
+<p class="muted">保存不会启动服务。编辑时账号和密码留空表示保留原值。127.0.0.1 仅供本机使用。开放监听前请限制防火墙来源。</p>
+<p class="notice" id="formError" hidden></p><button class="primary">校验并保存</button></form></dialog>
+<div id="toast" hidden role="status"></div>
+<script>
+const $=id=>document.getElementById(id)
+let token='',state,mode,timer,refreshing=false
+function tell(t){$('toast').textContent=t;$('toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,4200)}
+async function api(op,data={}){
+ const download=op.startsWith('download/')
+ const r=await fetch(download?'/'+op:'/api/'+op,{method:download?'GET':'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:download?undefined:JSON.stringify(data)})
+ if(!r.ok)throw Error((await r.json()).error||'请求失败')
+ return download?r.blob():r.json()
+}
+function tab(isExport){
+ $('routes').hidden=isExport;$('exports').hidden=!isExport
+ $('routesTab').classList.toggle('active',!isExport);$('exportTab').classList.toggle('active',isExport)
+}
+$('routesTab').onclick=()=>tab(false);$('exportTab').onclick=()=>tab(true)
+function showForm(line){
+ mode=line?'edit':'create'
+ const f=$('config');f.reset()
+ let i=0;while(state.lines.some(x=>x.name==='iwan'+i))i++
+ for(const [k,v] of Object.entries(line||{name:'iwan'+i,mtu:1400,listen:'127.0.0.1',listen_port:8388+i})){
+ const field=f.elements.namedItem(k);if(field)field.value=v
+ }
+ f.elements.namedItem('name').readOnly=!!line
+ for(const k of ['username','password'])f.elements.namedItem(k).required=!line
+ $('title').textContent=line?'编辑 '+line.name:'新增线路';$('formError').hidden=true;$('edit').showModal()
+}
+$('close').onclick=()=>$('edit').close()
+$('edit').onclose=()=>$('config').reset()
+$('config').onsubmit=async e=>{
+ e.preventDefault()
+ try{await api(mode,Object.fromEntries(new FormData(e.target)));$('edit').close();tell('配置已保存');await refresh()}
+ catch(err){$('formError').hidden=false;$('formError').textContent=err.message}
+}
+$('add').onclick=()=>showForm()
+const units={active:'运行',inactive:'停止',failed:'失败',unknown:'未知',activating:'启动中',deactivating:'停止中'}
+function bytes(v){return v===null?'—':(v/1048576).toFixed(2)+' MiB'}
+function render(){
+ const list=state.lines
+ $('total').textContent=list.length;$('ready').textContent=list.filter(x=>x.ready).length;$('active').textContent=list.filter(x=>x.proxy==='active').length
+ $('rows').replaceChildren()
+ if(!list.length)$('rows').innerHTML='<div class="card empty"><h2>还没有线路</h2><p class="muted">请准备服务商提供的 Linux 拨号参数，再添加第一条线路。</p></div>'
+ for(const line of list){
+ const el=document.createElement('div');el.className='card row'
+ el.innerHTML='<div class="flex"><h3></h3><span class="badge"></span><div class="push flex"></div></div><p></p><small></small>'
+ el.querySelector('h3').textContent=line.name
+ const badge=el.querySelector('.badge');badge.textContent=line.ready?'接口就绪':'接口未就绪';badge.classList.toggle('ok',line.ready)
+ el.querySelector('p').textContent='代理入口 '+(line.public.includes(':')?'['+line.public+']':line.public)+':'+line.listen_port+'　隧道 '+units[line.tunnel]+' · 代理进程 '+units[line.proxy]
+ el.querySelector('small').textContent='接收 '+bytes(line.traffic[0])+'　发送 '+bytes(line.traffic[1])+'　MTU '+line.mtu
+ for(const [op,title] of [['start','启动'],['stop','停止'],['edit','编辑'],['rekey','更换代理密码'],['delete','删除']]){
+ const b=document.createElement('button');b.textContent=title
+ if(op==='delete')b.className='red'
+ b.onclick=async()=>{if(op==='edit')return showForm(line)
+ if(!confirm('确定'+title+' · '+line.name+'？'+(op==='rekey'?'需在所有客户端更新节点。':'')))return
+ b.disabled=true
+ try{await api(op,{name:line.name});tell('操作已执行，请核对服务状态');await refresh()}catch(e){tell(e.message)}finally{b.disabled=false}}
+ el.querySelector('.push').append(b)
+ }
+ $('rows').append(el)
+ }
+ for(const id of ['download','copy'])$(id).disabled=!list.length
+ $('stamp').textContent='更新于 '+new Date().toLocaleTimeString()
+}
+async function refresh(){
+ if(refreshing)return;refreshing=true
+ try{state=await api('state');render()}finally{refreshing=false}
+}
+$('login').onsubmit=async e=>{e.preventDefault();token=$('key').value.trim();$('key').value=''
+ try{await refresh();$('login').hidden=true;$('app').hidden=false;$('logout').hidden=false
+ for(const [key,[label]] of Object.entries(state.formats))$('fmt').add(new Option(label,key))
+ $('fmt').onchange=()=>$('hint').textContent=state.formats[$('fmt').value][2];$('fmt').onchange()
+ }catch(e){tell(e.message);token=''}}
+$('logout').onclick=()=>location.reload()
+$('refresh').onclick=()=>refresh().catch(e=>tell(e.message))
+setInterval(()=>{if(token&&!document.hidden&&!$('edit').open&&!$('routes').hidden)refresh().catch(()=>$('stamp').textContent='状态更新失败')},15000)
+$('download').onclick=async()=>{try{const fmt=$('fmt').value,a=document.createElement('a')
+ a.href=URL.createObjectURL(await api('download/'+fmt));a.download=state.formats[fmt][1];a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)}catch(e){tell(e.message)}}
+$('copy').onclick=async()=>{try{const raw=$('base').value.trim();if(!/^https:\/\/[A-Za-z0-9.-]+(:[0-9]+)?\/?$/.test(raw))throw Error('请输入 HTTPS 订阅域名，不带路径')
+ const link=await api('link',{format:$('fmt').value});await navigator.clipboard.writeText(new URL(raw).origin+link.path);tell('已复制，请在客户端添加订阅')}catch(e){tell(e.message)}}
+$('rotate').onclick=async()=>{if(confirm('重置后所有旧订阅链接将失效，确定继续？'))try{await api('rotate');tell('旧订阅链接已失效')}catch(e){tell(e.message)}}
+</script></html>

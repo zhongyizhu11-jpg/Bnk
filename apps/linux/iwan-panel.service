@@ -1,0 +1,24 @@
+[Unit]
+Description=iWAN local admin and subscription server
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/iwan-gateway/panel.py
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=/etc/iwan-gateway
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+IPAddressDeny=any
+IPAddressAllow=localhost
+LimitCORE=0
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

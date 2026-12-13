@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+umask 077
+[[ $EUID == 0 && -x /usr/local/lib/iwan-gateway/sdwand && -x /usr/local/bin/sing-box ]] || { echo "请先安装 Linux 网关及 sing-box，再以 root 运行"; exit 1; }
+[[ ! -L /etc/iwan-gateway ]] || exit 1
+if [[ ! -d /etc/iwan-gateway ]]; then
+  install -d -o root -g root -m 700 /etc/iwan-gateway
+fi
+[[ "$(stat -c %u:%a /etc/iwan-gateway)" == 0:700 ]] || { echo "请检查 /etc/iwan-gateway 属主和权限"; exit 1; }
+if systemctl is-active --quiet iwan-panel; then
+  echo "升级前请先停止管理面板，不影响现有隧道"
+  exit 1
+fi
+install -m 644 panel.py panel.html subscriptions.py /usr/local/lib/iwan-gateway/
+install -m 644 iwan-panel.service /etc/systemd/system/
+systemctl daemon-reload
+echo "已安装。执行 systemctl start iwan-panel 启动本机管理端。"

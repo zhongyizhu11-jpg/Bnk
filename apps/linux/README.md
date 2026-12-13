@@ -22,7 +22,7 @@ sudo systemctl status iwan-tunnel@iwan0 iwan-proxy@iwan0
 检查接口分配及到目标的路由。若路由缺失，请按服务商和 VPS 的地址规划为绑定到 iwan0 的流量配置专用路由，勿直接改 VPS 默认路由。若运营方只允许内网或专用落地，不能假设可直出公网。模板默认拒绝私网目标和部分云元数据地址，并通过 iwan0 使用 Cloudflare DoH。需在系统防火墙另行限制管理及元数据网段。
 
 ## 手机接入
-仅通过可信的加密传输把 /etc/iwan-gateway/Stash.yaml 保存到 iPhone 并导入 Stash，不能上传到公开仓库或在线转换网站。每条线路用独立随机 SS 密码。默认手动选路，多线另提供延迟优选、故障转移和一致性哈希策略。测速目标 www.gstatic.com/generate_204，非游戏 UDP 延迟。线路从 iwan0 起逐条编号，为每条线路分别启动两个实例。
+如使用 Stash，可通过可信的加密传输把 /etc/iwan-gateway/Stash.yaml 保存到 iPhone 并导入 Stash，不能上传到公开仓库或在线转换网站。每条线路用独立随机 SS 密码。默认手动选路，多线另提供延迟优选、故障转移和一致性哈希策略。测速目标 www.gstatic.com/generate_204，非游戏 UDP 延迟。线路从 iwan0 起逐条编号，为每条线路分别启动两个实例。
 
 监控每两秒检查接口 UP、点对点标志及 IPv4 地址，失去条件会停止对应的代理进程，恢复则重启。它不探测黑洞故障，不能替代防火墙断线保护。隧道进程异常退出由 systemd 尝试重启，若官方程序自行后台化需按实际进程模型调整服务类型。没有已验证的 IPv6-only 隧道部署。未实现手机端 DNS 防泄漏保证。测试出口 IP、TCP、UDP、DNS 与断线行为，确认无普通公网回落后再启用开机启动。
 ```bash
@@ -31,3 +31,52 @@ sudo systemctl enable iwan-tunnel@iwan0 iwan-proxy@iwan0
 sudo systemctl disable --now iwan-proxy@iwan0 iwan-tunnel@iwan0
 ```
 测试依赖 PyYAML，运行 SING_BOX=/usr/local/bin/sing-box python3 test_gateway.py。故障恢复测试替换接口状态和子进程，不是实际掉线测试。
+
+## 中文面板与多客户端订阅
+
+如果已有按旧版 gateway.py 生成的配置，先做加密离线备份。旧版节点从本工具生成的 Stash.yaml 读取，首次修改后 nodes.json 成为主清单。不要手改受管文件或让多个面板同时管理同一目录。编辑会使用当前模板重建该线路的 sing-box 配置，自定义修改会被覆盖。更改、删除或重置节点密码前停掉对应的两个服务。删除前还要先取消开机启动。
+
+首次安装先执行上面的 install.sh，然后使用面板新增线路即可，不需再执行 init。也可在安装面板前用 init 初始化。安装面板要求系统使用 /usr/local/bin/sing-box，派网程序安装于 /usr/local/lib/iwan-gateway/sdwand。面板服务以 root 运行以管理服务和受限配置，不得暴露在公网。
+```bash
+sudo bash install-panel.sh
+sudo systemctl enable --now iwan-panel
+sudo cat /etc/iwan-gateway/admin.key
+```
+在自己电脑上运行以下命令（替换地址），保持会话开启。打开 http://127.0.0.1:18770 ，输入密钥。该密钥仅用于管理，不填入客户端或第三方网站。
+```bash
+ssh -N -L 127.0.0.1:18770:127.0.0.1:18770 user@your-vps
+```
+界面显示网卡累计字节和服务状态，不声称线路已通过真实健康检查。状态每 15 秒刷新。编辑时留空的用户名和密码将沿用原值。若要清除 SR 密钥，请停止、删除并重新添加。文件更新有回滚记录，发生普通写入异常时尝试恢复；不提供硬件故障、并发手改或系统断电的完整事务保证。
+
+### 选择导出类型
+同一批 AES-256-GCM Shadowsocks 代理可从面板下载不同格式。订阅内容为敏感数据，Base64 不加密。服务没有把专用 iWAN 账号转换成其他协议，派网隧道由 VPS 负责。
+| 格式 | 使用方式 |
+|---|---|
+| stash / mihomo | 在 Stash 或 Mihomo 系客户端导入完整 YAML，含策略组与兜底规则 |
+| provider | 在支持 proxy-providers 的主配置中作为节点集使用 |
+| singbox | sing-box 1.12.12 格式的 TUN、选择器与 Cloudflare DoH 配置，需对应系统 VPN 权限 |
+| outbounds | 仅含 outbounds，适合合并到现有 JSON |
+| base64 | 将订阅地址交给支持 Base64 SS 列表的客户端，例如 Shadowrocket、v2rayN 或 v2rayNG 的兼容版本 |
+| links | 每行一条 ss:// SIP002 链接，供剪贴板导入 |
+| surge | Surge 配置文件，含手动选择和 FINAL |
+| qx | Quantumult X 的远程节点资源，不是完整配置 |
+
+仅 sing-box 和 Mihomo 做过核心配置检查。其他客户端应按目标版本试导入，不能保证 UDP、规则或分组通用。多客户端共用网关节点密码，现阶段没有每设备独立账号、用量配额或设备级撤销。单次导出示例（新安装的版本）：
+```bash
+sudo python3 -I gateway.py export links /root/links.txt
+```
+
+### 可选 HTTPS 订阅
+默认只有回环地址，未配置域名时直接使用文件，无需开放端口。自动更新需要指向本机的独立域名、HTTPS 证书和反向代理，仅将 /sub/ 路径转发到 127.0.0.1:18771。不要将管理端 18770 反代。以 Caddy 为例，替换占位域名，并避免代理、CDN 和访问日志记录带密钥的 URL。
+```
+sub.example.com {
+    @subscription path /sub/*
+    handle @subscription {
+        reverse_proxy 127.0.0.1:18771
+    }
+    handle {
+        respond 404
+    }
+}
+```
+在面板填写 https://sub.example.com 后复制订阅地址，粘贴进支持该格式的客户端。不经外部转换站。每种格式对应单独的随机密钥派生路径，可一次撤销全部链接。旧节点密码仍有效，若泄露需同时重置各线路代理密码。服务端不主动推送，客户端按自己的更新计划拉取。管理端和订阅端监听不同端口但共享同一进程。尚未进行生产安全审计。

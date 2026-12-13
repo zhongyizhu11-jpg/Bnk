@@ -22,6 +22,7 @@ python3 -I gateway.py extract "$zipfile" "$tmp/sdwand"
 install -d -m 755 /usr/local/lib/iwan-gateway
 install -m 700 "$tmp/sdwand" /usr/local/lib/iwan-gateway/sdwand
 install -m 755 gateway.py /usr/local/lib/iwan-gateway/gateway.py
-install -m 644 iwan-*.service /etc/systemd/system/
+install -m 644 subscriptions.py /usr/local/lib/iwan-gateway/
+install -m 644 iwan-*@.service /etc/systemd/system/
 systemctl daemon-reload
 echo "已安装。未写入账号、开启端口、改动路由或启动服务。"

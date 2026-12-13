@@ -118,6 +118,7 @@ def generate(target, public, listen, lines, binary):
             path = stage/(name+'.json')
             save(path,json.dumps(cfg,indent=2))
             check_config(binary,path)
+        save(stage/'nodes.json',json.dumps(nodes))
         save(stage/'Stash.yaml',stash(nodes))
         stage.rename(target)
 
@@ -206,6 +207,10 @@ def main():
     init=sub.add_parser('init')
     init.add_argument('--public',required=True)
     init.add_argument('--listen',default='127.0.0.1')
+    export=sub.add_parser('export')
+    export.add_argument('format')
+    export.add_argument('output',type=Path)
+    export.add_argument('--root',type=Path,default=ROOT)
     init.add_argument('--count',type=int,default=1)
     init.add_argument('--output',type=Path,default=ROOT)
     unpack=sub.add_parser('extract')
@@ -218,6 +223,10 @@ def main():
         require(sys.stdin.isatty(),'请从交互终端运行，不通过命令行传递密码')
         generate(a.output,a.public,a.listen,[prompt(i) for i in range(number(a.count,1,32))],a.binary)
         print('已生成配置：',a.output,'。仅将 Stash.yaml 安全传到手机。')
+    elif a.command=='export':
+        sys.path.insert(0,str(Path(__file__).resolve().parent))
+        from subscriptions import render, inventory
+        save(a.output,render(inventory(a.root),a.format))
     elif a.command=='extract':
         extract(a.archive,a.destination,platform.machine())
     elif a.command=='serve':

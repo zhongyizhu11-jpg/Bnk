@@ -1,0 +1,122 @@
+import base64
+import http.client
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+import yaml
+import panel
+from subscriptions import FORMATS, inventory, render
+from test_gateway import SAMPLE, ALT
+
+
+class Panel(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root=Path(tmp.name)/'private'
+        self.s=panel.Store(self.root,os.environ['SING_BOX'])
+        for feed in (True,False):
+            srv=panel.server(self.s,feed,0)
+            threading.Thread(target=srv.serve_forever,daemon=True).start()
+            self.addCleanup(srv.server_close)
+            self.addCleanup(srv.shutdown)
+            if feed:
+                self.feed=srv.server_port
+            else:
+                self.admin=srv.server_port
+        mocked=patch('panel.status',return_value='inactive')
+        mocked.start()
+        self.addCleanup(mocked.stop)
+        self.sample=dict(SAMPLE,public='203.0.113.9',listen='127.0.0.1')
+
+    def call(self,path,body=None,admin=True,auth=True,host='localhost:18770'):
+        headers={'Host':host,'Content-Type':'application/json'}
+        if auth:
+            headers['Authorization']='Bearer '+self.s.admin
+        c=http.client.HTTPConnection('127.0.0.1',self.admin if admin else self.feed,timeout=5)
+        try:
+            c.request('GET' if body is None else 'POST',path,None if body is None else json.dumps(body),headers)
+            r=c.getresponse()
+            return r.status,r.read().decode()
+        finally:
+            c.close()
+
+    def test_access(self):
+        self.assertEqual(self.call('/api/state',{},auth=False)[0],401)
+        self.assertEqual(self.call('/api/state',{},host='invalid')[0],403)
+        self.assertEqual(self.call('/api/create',self.sample)[0],200)
+        for path in ['/','/api/state','/download/stash','/sub/links/no']:
+            self.assertEqual(self.call(path,admin=False)[0],404)
+        self.assertEqual(self.call('/api/start',{'name':'../../foo'})[0],400)
+        self.assertEqual(self.call('/api/create',self.sample)[0],400)
+        private=self.call('/api/state',{})[1]
+        for secret in [self.sample['username'],self.sample['password'],inventory(self.root)[0]['password']]:
+            self.assertNotIn(secret,private)
+        link=json.loads(self.call('/api/link',{'format':'links'})[1])['path']
+        self.assertEqual(self.call(link,admin=False,auth=False)[0],200)
+        self.assertEqual(self.call(link.replace('links','stash'),admin=False)[0],404)
+        self.call('/api/rotate',{})
+        self.assertEqual(self.call(link,admin=False)[0],404)
+
+    def test_exports(self):
+        self.s.act('create',self.sample)
+        self.s.act('create',dict(ALT,public='2001:db8::5',listen='::1'))
+        nodes=inventory(self.root)
+        for fmt in FORMATS:
+            code,doc=self.call('/download/'+fmt)
+            self.assertEqual(code,200)
+            self.assertNotIn(SAMPLE['password'],doc)
+            if fmt in ('stash','mihomo','provider'):
+                self.assertEqual(yaml.safe_load(doc)['proxies'],nodes)
+            if fmt in ('outbounds','singbox'):
+                f=self.root/'check.json'
+                f.write_text(doc)
+                subprocess.run([self.s.binary,'check','-c',f],check=True)
+            if fmt=='base64':
+                self.assertEqual(base64.b64decode(doc).decode(),render(nodes,'links'))
+            if fmt in ('links','qx'):
+                self.assertIn('[2001:db8::5]:31081',doc)
+            if fmt=='surge':
+                self.assertIn('FINAL,Gateway',doc)
+
+    def test_update(self):
+        self.s.act('create',self.sample)
+        original=inventory(self.root)[0]['password']
+        updated=dict(self.sample,password='',username='',mtu='1350')
+        self.s.act('edit',updated)
+        self.assertIn('mtu=1350',(self.root/'iwan0.conf').read_text())
+        self.assertIn('password=demo-only',(self.root/'iwan0.conf').read_text())
+        self.assertEqual(inventory(self.root)[0]['password'],original)
+        with patch('panel.status',return_value='active'):
+            with self.assertRaises(ValueError):
+                self.s.act('edit',updated)
+        self.s.act('rekey',{'name':'iwan0'})
+        self.assertNotEqual(inventory(self.root)[0]['password'],original)
+        with patch('panel.service') as service:
+            service.return_value.stdout='disabled'
+            self.s.act('delete',{'name':'iwan0'})
+        self.assertEqual(inventory(self.root),[])
+
+    def test_rollback(self):
+        self.s.act('create',self.sample)
+        before=(self.root/'iwan0.json').read_bytes()
+        real=panel.atomic
+        calls=[]
+        def fail(path,text):
+            calls.append(path)
+            if len(calls)==3:
+                raise OSError()
+            real(path,text)
+        with patch('panel.atomic',side_effect=fail),self.assertRaises(OSError):
+            self.s.act('rekey',{'name':'iwan0'})
+        self.assertEqual((self.root/'iwan0.json').read_bytes(),before)
+        self.assertFalse((self.root/'.pending').exists())
+
+
+if __name__=='__main__':
+    unittest.main()
