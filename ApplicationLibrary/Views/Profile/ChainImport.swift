@@ -151,7 +151,7 @@ enum ChainImport {
             if line.isEmpty || line.hasPrefix("#") { continue }
             let failure = error("第 \(i + 1) 行无法导入，请检查 IP、协议、TLS 和传输参数。")
             let node = try parseNode(line, failure: failure)
-            if serial && result.contains(where: { $0.host == host && $0.port == port }) {
+            if serial && result.contains(where: { $0.host == node.host && $0.port == node.port }) {
                 throw error("第 \(i + 1) 行重复使用同一地址和端口，请检查链路。")
             }
             if seen.insert(node).inserted { result.append(node) }
