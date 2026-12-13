@@ -1,5 +1,5 @@
 # 共享 Go 核心
-在 core 目录运行 go test -race ./... 。当前模块不接管 VPN 流量。
+在 core 目录运行 go test -race ./... 。Linux 的 apps/linux/engine 已将 scheduler 接入 sing-box 落地调度。由核心管理会话寿命时调用 Reserve 并在关闭时释放，Refresh 只向新样本应用 EWMA。移动客户端仍通过 VPS 使用此调度。
 
 每个策略组按 TCP 和 UDP 分池。Replace 需要完整健康快照，延迟、响应和抖动单位为 ms，带宽 Mbps，丢包 0–100，负载 0–1。数据来源须区分入口与全链路。缺失不可按零补齐。Healthy 为假或 100% 丢包时剔除。权重 1–10000。质量成本为归一化延迟、丢包、抖动和带宽惩罚加权和，默认权重 40/25/20/15，值越小越好。EWMA 新样本系数 0.2。Margin 与成本同单位。
 

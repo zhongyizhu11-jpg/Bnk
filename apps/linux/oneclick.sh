@@ -9,6 +9,24 @@ case "$(uname -m)" in
  aarch64) arch=arm64; digest=fbdafe76b417ef96abea90d450859db9eb97f411abdf9be7cd7204695892c8f7 ;;
  *) fail "仅支持 amd64 / arm64" ;;
 esac
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+fetch(){ curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 150 "$1" -o "$2"; }
+stage_engine(){
+  local base='https://raw.githubusercontent.com/zhongyizhu11-jpg/Bnk/a004a0b673218abb92040de6b690d83ac07ef53e/dist/engine'
+  local hash
+  case "$arch" in
+    amd64) hash=f06dddb3f62a86c7d1162c868e7411bcf3e9470f09885f4f816e99e0e7bc544f ;;
+    arm64) hash=d6a49a4be73e5760ff9a96d366542422b548ee1758e13966c3f3bc61e6252bda ;;
+  esac
+  fetch "$base/iwan-engine-$arch" "$tmp/engine"
+  echo "$hash  $tmp/engine" | sha256sum -c -
+}
+install_engine(){
+  local app=/usr/local/lib/iwan-gateway
+  install -m 755 "$tmp/engine" "$app/iwan-engine.new"
+  mv -f "$app/iwan-engine.new" "$app/iwan-engine"
+}
 mode=${1:-install}
 if [[ $mode == --upgrade ]]; then
   app=/usr/local/lib/iwan-gateway
@@ -20,22 +38,28 @@ if [[ $mode == --upgrade ]]; then
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3-yaml python3-cryptography qrencode iputils-ping
     umask 077
   fi
-  backup=$(mktemp -d)
-  files=(panel.py subscriptions.py panel.html relay.py landing.py ops.py gateway.py login.py)
+  stage_engine
+  backup="$tmp/backup"
+  mkdir "$backup"
+  files=(iwan-engine panel.py subscriptions.py panel.html relay.py landing.py ops.py gateway.py login.py)
   for f in "${files[@]}"; do if [[ -f "$app/$f" ]]; then cp -p "$app/$f" "$backup/"; fi; done
+  cp -p /etc/systemd/system/iwan-proxy@.service "$backup/"
   rollback(){
     echo "升级失败，恢复原面板文件" >&2
     systemctl stop iwan-panel || true
     for f in "${files[@]}"; do if [[ -f "$backup/$f" ]]; then cp -p "$backup/$f" "$app/"; fi; done
+    cp -p "$backup/iwan-proxy@.service" /etc/systemd/system/
+    if [[ ! -e "$backup/iwan-engine" ]]; then unlink "$app/iwan-engine" || true; fi
+    systemctl daemon-reload
     systemctl start iwan-panel
   }
-  trap rollback EXIT
+  trap 'rollback; rm -rf "$tmp"' EXIT
   systemctl stop iwan-panel
+  install_engine
   bash install-panel.sh
   systemctl start iwan-panel
   /usr/bin/python3 -IB -c 'import sys; sys.path.insert(0,"/usr/local/lib/iwan-gateway"); import login; login.state()'
-  trap - EXIT
-  rm -rf "$backup"
+  trap 'rm -rf "$tmp"' EXIT
   echo "面板升级完成。原线路未重启，请刷新管理页面。如从 Beta 3 或更早版本升级，请在维护窗口重启旧用户入口以停用旧版自动测速，并更新客户端订阅。"
   exit 0
 fi
@@ -58,16 +82,14 @@ if [[ $mode != --check ]]; then
   umask 077
   python3 -I -c 'import sys;sys.exit(sys.version_info < (3,10))' || fail "需要 Python 3.10+"
 fi
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-fetch(){ curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 150 "$1" -o "$2"; }
+stage_engine
 fetch "https://github.com/SagerNet/sing-box/releases/download/v1.12.12/sing-box-1.12.12-linux-$arch.tar.gz" "$tmp/core.tgz"
 echo "$digest  $tmp/core.tgz" | sha256sum -c -
 tar -xzf "$tmp/core.tgz" -C "$tmp" --strip-components=1 "sing-box-1.12.12-linux-$arch/sing-box"
 fetch 'https://download.panabit.com:9443/json/index.php?r=ecool&action=download&file_md5=a63885d259281cec694eb01e477e319a' "$tmp/client.zip"
 python3 -I gateway.py extract "$tmp/client.zip" "$tmp/sdwand"
 if [[ $mode == --check ]]; then
-  echo "两个安装包均已校验，未安装或启动服务。"
+  echo "派网客户端、sing-box 和调度核心均已校验，未安装或启动服务。"
   exit 0
 fi
 core=/usr/local/bin/sing-box
@@ -77,6 +99,7 @@ else
   install -D -m 755 "$tmp/sing-box" "$core"
 fi
 bash install.sh "$tmp/client.zip"
+install_engine
 bash install-panel.sh
 systemctl enable --now iwan-panel
 echo "管理服务仅监听本机。再次登录请执行 sudo /usr/local/sbin/iwan-login"

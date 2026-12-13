@@ -238,7 +238,7 @@ def split(cfg,choices,custom=''):
     pool=landings(cfg)
     allowed={'via-iwan',*pool}
     if len(pool)>1:
-        allowed.add('best')
+        allowed.update(('best','balance'))
     g.require(isinstance(choices,dict) and set(choices)<=set(CATEGORIES)|{'udp'}
               and all(v in allowed for v in choices.values()),'无效分流选择')
     cfg['outbounds']=[o for o in cfg['outbounds'] if o['tag']!='best']
@@ -273,11 +273,61 @@ def control_port(cfg):
     return g.number(match[1],1024,65535)
 
 
-def compile_live(cfg):
+ALGORITHMS=['轮询','加权轮询','平滑加权轮询','随机','加权随机','最少连接','加权最少连接',
+            '最少负载','最低首包延迟','最短响应时间','一致性哈希','Rendezvous 哈希','目标地址哈希',
+            '五元组哈希','EWMA','综合质量','优先级故障转移','自适应调度']
+
+
+def balance_options(cfg,data):
+    tags=list(landings(cfg))
+    g.require(len(tags)>1,'落地调度至少需要两个节点，请先关闭调度')
+    weights=data.get('weights',{})
+    g.require(isinstance(weights,dict),'权重格式错误')
+    quality=[g.number(v,0,100) for v in data.get('quality',[40,25,20,15])]
+    g.require(len(quality)==4 and sum(quality)>0,'质量权重不能全部为零')
+    return dict(tcp=g.number(data['tcp'],0,len(ALGORITHMS)-1),udp=g.number(data['udp'],0,len(ALGORITHMS)-1),
+                weights={k:g.number(weights.get(k,1),1,10000) for k in tags},
+                quality=quality,cooldown=g.number(data.get('cooldown',10),0,600))
+
+
+def runtime(name):
+    g.require(re.fullmatch('iwan[0-9]{1,4}',name),'无效接口')
+    return Path('/run/iwan-proxy-'+name)/'pool.sock'
+
+
+def pool_stats(name,connections=False):
+    try:
+        with socket.socket(socket.AF_UNIX) as c:
+            c.settimeout(.2)
+            c.connect(str(runtime(name)))
+            with c.makefile('rb') as f:
+                raw=json.loads(f.readline(32768))
+                if connections:
+                    active=json.loads(f.readline(300000))
+                    return active if isinstance(active,dict) else {}
+                return {p:[{k:r[k] for k in ('tag','active','flows','errors','blocked','first_ms') if k in r}
+                       for r in raw.get(p,[])[:16]] for p in ('tcp','udp')}
+    except (OSError,ValueError,TypeError,AttributeError,KeyError):
+        return {}
+
+
+def compile_live(cfg,balance=None):
     """Only wrap route targets on the main inbound. Leave guards, custom rules and pins intact."""
+    rules=cfg['route']['rules']
+    if balance:
+        opt=balance_options(cfg,balance)
+        weights=opt.pop('weights')
+        cfg['outbounds'].append(dict(type='iwan_pool',tag='balance',outbounds=list(weights),
+                                     weights=list(weights.values()),**opt))
+    else:
+        g.require(not any(r.get('outbound')=='balance' for r in rules),'请先解除分流规则对落地调度的引用')
     if not control_port(cfg) or not landings(cfg):
+        if balance:
+            rules.append(dict(inbound='phone',network=['tcp','udp'],action='route',outbound='balance'))
         return cfg
     targets=[*landings(cfg),'via-iwan']
+    if balance:
+        targets.append('balance')
     if any(o['tag']=='best' for o in cfg['outbounds']):
         targets.append('best')
     def wrap(rule,key):
@@ -285,7 +335,6 @@ def compile_live(cfg):
         cfg['outbounds'].append(dict(type='selector',tag=tag,outbounds=targets,
                                      default=rule['outbound'],interrupt_exist_connections=False))
         rule['outbound']=tag
-    rules=cfg['route']['rules']
     udp=False
     for rule in rules:
         if rule.get('inbound')!='phone' or rule['action']!='route':
@@ -299,7 +348,7 @@ def compile_live(cfg):
                     wrap(rule,category)
                     break
     for net in (['tcp'] if udp else ['tcp','udp']):
-        rule=dict(inbound='phone',network=net,action='route',outbound=cfg['route']['final'])
+        rule=dict(inbound='phone',network=net,action='route',outbound='balance' if balance else cfg['route']['final'])
         wrap(rule,'default-'+net)
         rules.append(rule)
     return cfg
@@ -307,6 +356,9 @@ def compile_live(cfg):
 
 def canonical(cfg):
     """Recover the saved policy before every edit, never persist a transient selection."""
+    cfg['outbounds']=[o for o in cfg['outbounds'] if o.get('type')!='iwan_pool']
+    cfg['route']['rules']=[r for r in cfg['route']['rules'] if not (
+        r.get('inbound')=='phone' and r.get('network')==['tcp','udp'] and r.get('outbound')=='balance')]
     groups={x['tag']:x['default'] for x in cfg['outbounds'] if x['tag'].startswith('live-')}
     if groups:
         cfg['outbounds']=[x for x in cfg['outbounds'] if x['tag'] not in groups]
@@ -323,7 +375,18 @@ def live_action(cfg,op,data):
     g.require(port,'未开启实时管理')
     core=dict(config=cfg,control=port)
     if op=='line-connections':
-        return relay.sessions(core)
+        result=relay.sessions(core)
+        if any(o.get('type')=='iwan_pool' for o in cfg['outbounds']):
+            known=landings(cfg)
+            snapshot=pool_stats(data['name'],True)
+            for row in result['rows']:
+                if 'balance' not in row['chain']:
+                    continue
+                key='|'.join(str(row[k]) for k in ('network','src','sport','port'))
+                tag=snapshot.get(hashlib.sha256(key.encode()).hexdigest()[:32])
+                if isinstance(tag,str) and tag in known:
+                    row['chain'].insert(0,tag)
+        return result
     if op=='line-close':
         relay.close_sessions(core,data['id'])
         return {}
@@ -512,6 +575,9 @@ class Store:
         data['control_port']=control_port(cfg)
         data.update(self.profiles().get(name,{}))
         data.pop('managed',None)
+        if data.get('balance'):
+            data['balance']=balance_options(cfg,data['balance'])
+            data['pool_stats']=pool_stats(name)
         data['extra_port']=listener(cfg,'dedicated').get('listen_port','')
         names=data.pop('names',{})
         data['pool']=[dict(tag=k,kind=v['type'],title=(data.get('landing') or '默认落地')
@@ -640,7 +706,7 @@ class Store:
         if op.startswith('user-'):
             return self.user_action(op,data,nodes)
         if op=='state':
-            return dict(host=host_info(),users=[self.user_state(u) for u in self.users().values()],lines=[self.describe(n) for n in nodes],formats=FORMATS)
+            return dict(host=host_info(),algorithms=ALGORITHMS if os.access(g.ENGINE,os.X_OK) else [],users=[self.user_state(u) for u in self.users().values()],lines=[self.describe(n) for n in nodes],formats=FORMATS)
         if op=='rotate':
             atomic(self.root/'feed.key',secrets.token_urlsafe(32))
             return {}
@@ -680,7 +746,7 @@ class Store:
             for kind in order:
                 g.require(service(name,kind,op).returncode==0,'服务操作失败，请检查 systemd 状态')
             return {}
-        g.require(op in ('create','edit','delete','rekey','account','egress','dedicated','split','pool','pin','import','share','sync','follow','dns','monitor'),'未知操作')
+        g.require(op in ('create','edit','delete','rekey','account','egress','dedicated','split','pool','pin','import','share','sync','follow','dns','monitor','balance'),'未知操作')
         g.require((old is None)==(op=='create'),'线路不存在或重名')
         restarts=[]
         if op=='sync':
@@ -702,6 +768,15 @@ class Store:
             nodes.remove(old)
             profiles.pop(name,None)
             changes={cf:None,jf:None,'profiles.json':json.dumps(profiles)}
+        elif op=='balance':
+            cfg=self.config(name)
+            profile=profiles.setdefault(name,{})
+            if data['balance'] is None:
+                profile.pop('balance',None)
+            else:
+                g.require(os.access(g.ENGINE,os.X_OK),'请先安装调度核心')
+                profile['balance']=balance_options(cfg,data['balance'])
+            changes={jf:json.dumps(cfg),'profiles.json':json.dumps(profiles)}
         elif op=='monitor':
             cfg=self.config(name)
             if data['control_port']=='':
@@ -837,6 +912,11 @@ class Store:
             changes={jf:json.dumps(cfg,indent=2)}
         else:
             params={k:data[k] for k in ('name','server','port','mtu','srlinks','encrypt','username','password')}
+            if not old:
+                for k in ('pipeid','pipeidx','ipv6','gatewayv6','dnsv6'):
+                    if k in data:
+                        params[k]=data[k]
+                g.require(('pipeid' in params)==('pipeidx' in params),'管道参数不完整')
             if data.get('srpassword'):
                 params['srpassword']=data['srpassword']
             if old:
@@ -913,11 +993,11 @@ class Store:
             with tempfile.TemporaryDirectory(dir=self.root) as d:
                 for file,content in changes.items():
                     if file.endswith('.json') and file.startswith('iwan'):
-                        compiled=compile_live(json.loads(content))
+                        compiled=compile_live(json.loads(content),profiles.get(file[:-5],{}).get('balance'))
                         changes[file]=json.dumps(compiled,indent=2)
                         tmp=Path(d)/file
                         g.save(tmp,changes[file])
-                        g.check_config(self.binary,tmp)
+                        g.check_config(g.line_engine(self.binary,tmp),tmp)
         changes.update({'nodes.json':json.dumps(nodes),'Stash.yaml':g.stash(nodes) if nodes else None})
         if restarts:
             previous={f:(self.root/f).read_text() if (self.root/f).exists() else None for f in changes}

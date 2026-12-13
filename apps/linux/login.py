@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import re
 import subprocess
 import sys
 import time
@@ -74,11 +75,22 @@ def first_line():
             parser.read_string(OFFICIAL.read_text())
         except configparser.Error:
             raise ValueError('官方预设格式错误') from None
-        g.require(NAME in parser,'缺少 iwan0 参数')
-        data={k:v for k,v in parser[NAME].items() if k in ('server','port','mtu','srlinks','encrypt','srpassword')}
-        if parser[NAME].get('srencryptmode','0')=='0':
-            data.pop('srpassword',None)
-        print('已从官方 iwan0 配置读取拨号参数，不沿用旧账号和密码。')
+        entries=parser.sections()
+        g.require(1<=len(entries)<=32 and not parser.defaults() and
+                  all(re.fullmatch(r'iwan[0-9a-zA-Z_一-鿿-]{1,40}',x) for x in entries),'官方预设线路段错误')
+        selected=entries[0]
+        if len(entries)>1:
+            for i,name in enumerate(entries,1):
+                print(i,name)
+            selected=entries[g.number(input('选择要接入的线路序号：'),1,len(entries))-1]
+        section=parser[selected]
+        data={k:v for k,v in section.items() if k in ('server','port','mtu','srlinks','encrypt','ipv6','gatewayv6','dnsv6')}
+        data.setdefault('encrypt','0')
+        if g.number(section.get('srencryptmode','0'),0,1):
+            data['srpassword']=g.field(section.get('srpassword',''))
+        if g.number(section.get('pipeid','0'),0,1024):
+            data.update(pipeid=section['pipeid'],pipeidx=section['pipeidx'])
+        print('已读取官方线路',selected,'并映射到 iwan0，不沿用旧账号和密码。')
     else:
         print('尚无入口预设。首次需核对派网 Linux 拨号参数。回车可退出，安装结果会保留。')
         host=input('派网入口 IP：').strip()
@@ -124,6 +136,8 @@ def run():
             return
     line=old or data
     print('入口',line['server'],'端口',line['port'],'| SS 监听',line['listen'],line['listen_port'])
+    if int(line['encrypt'])==0:
+        print('注意：当前派网预设未启用隧道加密，请先确认符合线路要求。')
     print('接口就绪后将启用该线路开机启动。')
     print('确认入口可信，并已用防火墙限制代理端口来源后再输入账号。密码保存在 root 专用配置。')
     data['username']=g.field(input('iWAN 账号：'))

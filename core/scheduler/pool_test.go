@@ -107,3 +107,27 @@ func TestConcurrent(t *testing.T) {
 		t.Fatal("leak")
 	}
 }
+
+func TestParallelReservations(t *testing.T) {
+	p, _ := New(Policy{Mode: LeastConnections})
+	s := samples()
+	if err := p.Refresh(s, "a"); err != nil {
+		t.Fatal(err)
+	}
+	s[0].Latency = 900
+	p.Refresh(s, "b")
+	if p.nodes["a"].average != 80 {
+		t.Fatal("unrelated samples changed EWMA")
+	}
+	first, done, _ := p.Reserve(flow(1), "")
+	second, close2, _ := p.Reserve(flow(1), "")
+	if first == second {
+		t.Fatal("lost concurrent reservation")
+	}
+	done()
+	done()
+	close2()
+	if p.nodes[first].active != 0 || p.nodes[second].active != 0 {
+		t.Fatal("leak")
+	}
+}

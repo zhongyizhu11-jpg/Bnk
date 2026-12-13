@@ -1,3 +1,9 @@
+# iWAN 网关与移动客户端
+
+[Linux 网关及安装说明](apps/linux/README.md) · [Android ARM64](apps/android/README.md) · [iOS 本地签名](Signing/README.md) · [下载预发布包](https://github.com/zhongyizhu11-jpg/Bnk/releases)
+
+VPS 通过派网授权客户端拨号，手机连接网关。Beta 6 包含单条专线多落地的 TCP 和 UDP 调度。下方为较早的 Apple 客户端开发记录。各平台的编译、实际登录和真机连通性分别验收。
+
 # iWAN Mobile 研究工程
 基于 https://github.com/SagerNet/sing-box-for-apple 提交 00bfe02b2529275b349a2e74f8fff9e672ecfb81 修改，遵守原 GPL-3.0-or-later，见 LICENSE。Frameworks/Runestone 来自 https://github.com/nekohasekai/Runestone 提交 baeb3cbf8332d26b4f7b4c175a01f288ebbf3e7f，保留原许可。保留上游 README 和各平台目录。本项目与派网无官方关联。2026-12-13 修改了 NewProfileView、NewProfileViewModel、项目显示名和标识，新增配置检查及本地构建、签名脚本。
 ## 范围

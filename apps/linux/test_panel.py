@@ -276,6 +276,42 @@ class Panel(unittest.TestCase):
             self.assertEqual(data['server'],self.sample['server'])
             self.assertNotIn('password',data)
             self.assertNotIn('username',data)
+    def test_vendor_multi(self):
+        import login
+        from unittest.mock import Mock
+        site=Mock()
+        site.lstat.return_value=Mock(st_uid=0,st_mode=0o600,st_size=128)
+        site.is_symlink.return_value=False
+        site.read_text.return_value=panel.g.line(self.sample)+"""
+[iwan_office]
+server=192.0.2.9
+username=never-import
+password=never-log
+port=8400
+mtu=1400
+srlinks=12
+pipeid=12
+pipeidx=0
+srencryptmode=1
+srpassword=test-secret
+"""
+        with patch.object(login,'SITE',self.root/'missing'),patch.object(login,'OFFICIAL',site),patch.object(login,'addresses',return_value=['8.8.8.8']),patch('builtins.input',return_value='2'),patch('builtins.print') as output:
+            data=login.first_line()
+            self.assertEqual(data['name'],'iwan0')
+            self.assertEqual(data['encrypt'],'0')
+            self.assertEqual(data['server'],'192.0.2.9')
+            self.assertNotIn('username',data)
+            self.assertNotIn('password',data)
+            self.assertNotIn('test-secret',str(output.call_args_list))
+            self.s.act('create',dict(data,username='new',password='changed'))
+            saved=(self.root/'iwan0.conf').read_text()
+            self.assertIn('pipeid=12',saved)
+            self.assertIn('pipeidx=0',saved)
+            self.assertNotIn('never-',saved)
+            site.read_text.return_value=site.read_text.return_value.replace('srpassword=test-secret','')
+            with self.assertRaises(ValueError):
+                login.first_line()
+
     def test_admin_otp(self):
         import time
         key='GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ'

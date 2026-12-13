@@ -204,7 +204,7 @@ dialog form,#distribution{padding:0 18px calc(19px + env(safe-area-inset-bottom)
 <div class="navLabel">控制台</div>
 <nav><button class="active" id="routesTab" data-icon="route">线路管理</button><button id="userTab" data-icon="users">用户与调度</button><button id="exportTab" data-icon="feed">客户端与订阅</button></nav>
 <svg class="art" viewBox="0 0 360 230"><use href="#orbit"/></svg>
-<div class="foot"><small>Linux Gateway · Beta 5</small><button id="logout" data-icon="logout" hidden>退出管理</button></div>
+<div class="foot"><small>Linux Gateway · Beta 6</small><button id="logout" data-icon="logout" hidden>退出管理</button></div>
 </aside>
 <div class="canvas">
 <div class="topline"><span class="local" data-icon="lock">本机管理</span><span id="stamp"></span></div>
@@ -274,6 +274,11 @@ dialog form,#distribution{padding:0 18px calc(19px + env(safe-area-inset-bottom)
 <img id="qrImage" alt="个人订阅二维码" hidden style="width:100%;max-width:340px"><p id="distError"></p></dialog>
 <dialog id="edit"><form id="config"><div class="flex"><h2 id="title">新增线路</h2><button class="push" type="button" id="close">关闭</button></div>
 <div class="grid">
+<details class="sub" id="preset">
+<summary>从官方 iwan.conf 读取线路</summary>
+<label>本机文件<input type="file" id="presetFile" accept=".conf,.ini,text/plain"></label>
+<label id="choosePreset" hidden>选择线路<select id="presetChoice"></select></label>
+<small id="presetText">文件仅在浏览器读取，不上传原文件或旧账号密码。SR 密钥需另填。</small></details>
 <h3 class="sub">入口与路径</h3>
 <label>隧道接口<input name="name" pattern="iwan[0-9]{1,4}" required></label>
 <label>服务器 IP<input name="server" required></label>
@@ -313,6 +318,17 @@ dialog form,#distribution{padding:0 18px calc(19px + env(safe-area-inset-bottom)
 <label>派网账号<input name="username" required></label>
 <label>派网密码<input name="password" type="password" autocomplete="new-password" required></label>
 </fieldset>
+<fieldset id="balanceFields">
+<label>未匹配流量<select id="balEnabled"><option value="">默认落地</option><option value="yes">按连接调度</option></select></label>
+<fieldset id="balConfig">
+<div class="grid"><label>TCP 算法<select id="balTcp"></select></label><label>UDP 算法<select id="balUdp"></select></label></div>
+<p id="balNote" class="muted"></p>
+<h3 class="sub">落地权重</h3>
+<div id="balWeights" class="grid"></div>
+<small>按上方顺序确定主备优先级。权重影响加权算法，数值越大，分配比例越高。</small>
+<fieldset id="balScoring"><h3 class="sub">质量评分 · 相对权重</h3><div id="balQuality" class="grid"></div></fieldset>
+<label id="balHold">切换冷却时间（秒）<input id="balSeconds" type="number" min="0" max="600" required></label>
+</fieldset></fieldset>
 <fieldset id="monitorFields" class="grid">
 <label>实时管理<select id="monitorMode"><option value="">关闭</option><option value="auto">开启 · 自动分配端口</option><option value="manual">开启 · 指定端口</option></select></label>
 <label>本机控制端口<input name="control_port" type="number" min="1024" max="65535" required placeholder="填写未被占用的端口"></label></fieldset>
@@ -371,9 +387,70 @@ function tab(isExport,users=false){
 }
 $('userTab').onclick=()=>tab(false,true)
 $('routesTab').onclick=()=>tab(false);$('exportTab').onclick=()=>tab(true)
+let presetExtra={},readVersion=0
+function resetPreset(){
+ ++readVersion
+ presetExtra={}
+ $('preset').open=false;$('choosePreset').hidden=true
+ $('presetChoice').replaceChildren();$('presetChoice').onchange=null
+ $('config').elements.srpassword.required=false
+ $('presetText').textContent='文件仅在浏览器读取，不上传原文件或旧账号密码。SR 密钥需另填。'
+}
+$('presetFile').onchange=async()=>{
+ const file=$('presetFile').files[0],id=++readVersion
+ if(!file)return
+ const choice=$('presetChoice'),f=$('config').elements
+ $('choosePreset').hidden=true;choice.replaceChildren();choice.onchange=null
+ const clear=()=>{
+ presetExtra={}
+ for(const key of ['server','port','srlinks','mtu','srpassword'])f[key].value=''
+ f.srpassword.required=false
+ }
+ clear()
+ try{
+ if(file.size>65536)throw Error('文件超过 64 KiB')
+ const text=await file.text()
+ if(id!==readVersion)return
+ const list=new Map()
+ let item
+ for(const part of text.split('\n')){
+ const raw=part.trim()
+ if(!raw||raw.startsWith('#')||raw.startsWith(';'))continue
+ if(raw.startsWith('[')){
+ const name=raw.match(/^\[(iwan[0-9a-zA-Z_一-鿿-]{1,40})\]$/)?.[1]
+ if(!name||list.has(name)||list.size===32)throw Error('线路段格式或数量错误')
+ item=Object.create(null);list.set(name,item);continue
+ }
+ const sep=raw.indexOf('=')
+ if(!item||sep<1)throw Error('配置行格式无效')
+ const key=raw.slice(0,sep).trim()
+ if(!['server','port','srlinks','mtu','encrypt','srencryptmode','pipeid','pipeidx','ipv6','gatewayv6','dnsv6'].includes(key))continue
+ if(key in item)throw Error('存在重复线路参数')
+ item[key]=raw.slice(sep+1).trim()
+ }
+ if(!list.size)throw Error('未找到线路')
+ for(const name of list.keys())choice.add(new Option(name,name))
+ $('choosePreset').hidden=false
+ choice.onchange=()=>{
+ clear()
+ const entry=list.get(choice.value),note=$('presetText')
+ const missing=['server','port','srlinks','mtu'].filter(k=>!entry[k])
+ if(missing.length){note.textContent='当前线路缺少 '+missing.join('、');return}
+ if(!['0','1'].includes(entry.encrypt??'0')||!['0','1'].includes(entry.srencryptmode??'0')){note.textContent='不支持的加密参数';return}
+ if(+entry.pipeid&&entry.pipeidx==null){note.textContent='缺少管道方向';return}
+ for(const key of ['server','port','srlinks','mtu'])f[key].value=entry[key]
+ f.encrypt.value=entry.encrypt??'0'
+ f.srpassword.required=entry.srencryptmode==='1'
+ for(const k of ['ipv6','gatewayv6','dnsv6'])if(entry[k])presetExtra[k]=entry[k]
+ if(+entry.pipeid)Object.assign(presetExtra,{pipeid:entry.pipeid,pipeidx:entry.pipeidx})
+ note.textContent='已读取 '+choice.value+'。'+(f.encrypt.value==='0'?'隧道加密关闭。':'')+(f.srpassword.required?'须填写 SR 密钥。':'')+(Object.keys(presetExtra).length?'附带 '+Object.keys(presetExtra).join('、')+'。':'')+'请核对入口，填写本次账号、密码和 VPS 参数。'
+ }
+ choice.onchange()
+ }catch(e){$('presetText').textContent=e.message}
+}
 function showForm(line){
  mode=line?'edit':'create'
- const f=$('config');f.reset()
+ const f=$('config');f.reset();resetPreset();$('preset').hidden=!!line
  let i=0;while(state.lines.some(x=>x.name==='iwan'+i))i++
  for(const [k,v] of Object.entries(line||{name:'iwan'+i,mtu:1400,listen:'127.0.0.1',listen_port:8388+i})){
  const field=f.elements.namedItem(k);if(field)field.value=v
@@ -383,10 +460,10 @@ function showForm(line){
  $('title').textContent=line?'编辑 '+line.name:'新增线路';$('formError').hidden=true;$('edit').showModal();$('edit').scrollTop=0
 }
 $('close').onclick=()=>$('edit').close()
-$('edit').onclose=()=>$('config').reset()
+$('edit').onclose=()=>{resetPreset();$('config').reset()}
 $('config').onsubmit=async e=>{
  e.preventDefault()
- try{await api(mode,Object.fromEntries(new FormData(e.target)));$('edit').close();tell('配置已保存');await refresh()}
+ try{await api(mode,{...presetExtra,...Object.fromEntries(new FormData(e.target))});$('edit').close();tell('配置已保存');await refresh()}
  catch(err){showError('formError',err.message)}
 }
 $('add').onclick=()=>showForm()
@@ -415,15 +492,69 @@ for(const [key,title] of Object.entries(services)){
 function targets(line){
  const choices=[['','不设置'],['via-iwan','专线直出']]
  for(const item of line.pool)choices.push([item.tag,(item.tag==='exit'&&item.title!=='默认落地'?'默认 · ':'')+item.title])
+ if(line.balance)choices.push(['balance','落地调度'])
  if(line.pool.length>1)choices.push(['best','所有落地 · 延迟优选'])
  return choices
+}
+function balanceFields(line){
+ const conf=line.balance,on=$('balEnabled'),tcp=$('balTcp'),udp=$('balUdp')
+ on.value=conf?'yes':''
+ for(const el of [tcp,udp])el.replaceChildren(...state.algorithms.map((v,i)=>new Option(v,i)))
+ tcp.value=conf?.tcp??2;udp.value=conf?.udp??11
+ $('balSeconds').value=conf?.cooldown??10
+ function number(parent,title,value,max,min){
+ const input=node(node(parent,'label','',title),'input')
+ Object.assign(input,{type:'number',min,max,required:true,value})
+ return input
+ }
+ $('balWeights').replaceChildren()
+ for(const x of line.pool)number($('balWeights'),x.title,conf?.weights[x.tag]??1,10000,1).dataset.tag=x.tag
+ $('balQuality').replaceChildren()
+ const factors=['首包延迟','无响应比例','首包抖动','接收速率']
+ factors.forEach((label,i)=>number($('balQuality'),label,(conf?.quality||[40,25,20,15])[i],100,0))
+ function adjust(){
+ const modes=[+tcp.value,+udp.value]
+ toggle($('balConfig'),!on.value)
+ toggle($('balScoring'),!modes.some(x=>[15,17].includes(x)))
+ const hold=modes.some(x=>[8,14,15,17].includes(x))
+ $('balHold').hidden=$('balSeconds').disabled=!hold
+ $('balNote').textContent=modes.some(x=>[8,9,14,15,17].includes(x))?'使用真实业务的首包和响应记录。冷启动先分配新连接采样，不发测速请求。无响应比例不等于网络丢包率。':'仅分配新连接，已有会话保留原落地。游戏可用目标地址哈希保持出口。'
+ }
+ on.onchange=tcp.onchange=udp.onchange=adjust
+ adjust()
+}
+function readBalance(){
+ if(!$('balEnabled').value)return null
+ return {tcp:+$('balTcp').value,udp:+$('balUdp').value,cooldown:+$('balSeconds').value,
+ weights:Object.fromEntries([...$('balWeights').querySelectorAll('input')].map(x=>[x.dataset.tag,+x.value])),
+ quality:[...$('balQuality').querySelectorAll('input')].map(x=>+x.value)}
+}
+function balanceStatus(detail,line){
+ const conf=line.balance,stats=line.pool_stats
+ if(!conf)return
+ dataGrid(detail,[['TCP 调度',state.algorithms[conf.tcp]||'核心未安装'],['UDP 调度',state.algorithms[conf.udp]||'核心未安装']])
+ if(!stats?.tcp&&!stats?.udp){
+ node(detail,'small','','调度统计暂不可用，启动后刷新查看。')
+ return
+ }
+ const block=node(detail,'details')
+ node(block,'summary','','落地统计 · 运行期间累计')
+ for(const proto of ['tcp','udp']){
+ for(const x of stats[proto]||[]){
+ const row=node(block,'div','item'),body=node(row,'div','grow')
+ node(body,'b','',proto.toUpperCase()+' · '+flowTarget(line,x.tag)+(x.blocked?' · 暂停分配':''))
+ node(body,'small','','活动 '+x.active+' · 累计 '+x.flows+' · 失败或无响应 '+x.errors)
+ node(row,'small','',x.first_ms==null?'待采样':x.first_ms+' ms')
+ }
+ }
+ node(block,'small','','耗时从出站拨号到收到首个响应，包含目标服务处理时间。')
 }
 function options(line,op,item){
  const form=$('options')
  form.reset()
- const titles={monitor:'实时管理',dns:'加密 DNS',follow:line.follow?'解除共享':'共享落地池',pool:item?'更换附加落地':'添加落地',pin:'固定落地 · '+(item?.title||''),split:'VPS 分流',account:'更换专线账号',egress:'设置落地',labels:'订阅名称',dedicated:'增加专线直出'}
+ const titles={balance:'落地调度',monitor:'实时管理',dns:'加密 DNS',follow:line.follow?'解除共享':'共享落地池',pool:item?'更换附加落地':'添加落地',pin:'固定落地 · '+(item?.title||''),split:'VPS 分流',account:'更换专线账号',egress:'设置落地',labels:'订阅名称',dedicated:'增加专线直出'}
  $('heading').textContent=titles[op]+' · '+line.name
- for(const k of ['account','labels','dedicated','split','pin','pool','dns','follow','monitor'])toggle($(k+'Fields'),op!==k)
+ for(const k of ['account','labels','dedicated','split','pin','pool','dns','follow','monitor','balance'])toggle($(k+'Fields'),op!==k)
  $('splitFields').hidden=op!=='split'||!line.pool.length
  for(const key of Object.keys(services)){
  const sel=form.elements.namedItem(key)
@@ -431,6 +562,7 @@ function options(line,op,item){
  sel.value=line.policy[key]||''
  }
  toggle($('customFields'),op!=='split')
+ if(op==='balance')balanceFields(line)
  const f=form.elements,r=line.resolver
  f.control_port.value=line.control_port||''
  const monitor=$('monitorMode')
@@ -467,6 +599,7 @@ function options(line,op,item){
  const protocol=op==='pool'?(item?.kind||'shadowsocks'):line.egress
  $('kind').value=op==='egress'&&!line.pool.length?'shadowsocks':['direct','trojan','wireguard','shadowsocks','vless'].includes(protocol)?protocol:'shadowsocks';$('kind').onchange()
  $('instructions').textContent={
+ balance:'仅使用当前专线的落地。自定义和业务规则优先，固定端口不受影响。两次连续失败或无回复后暂停分配 20 秒，全部不可用时连接失败。',
  monitor:'启用后可查看本线路实时连接，有落地时可在线切换出口。控制器使用随机密钥，仅监听 127.0.0.1。请勿开放或反向代理该端口。',
  dns:'只处理本线路网关的域名解析。请填写同一服务商提供的 IP、协议、端口和证书域名。手机本地 DNS 需另行配置。',
  follow:line.follow?'解除后保留当前落地及端口，不再跟随来源更新。':'落地和名称跟随来源更新，DNS、分流和监听端口独立。手动改动来源前请停止所有成员。订阅自动更新可能重启成员代理。',
@@ -483,6 +616,7 @@ function options(line,op,item){
  e.preventDefault()
  const values=Object.fromEntries(new FormData(form))
  const payload=op==='split'?{policy:Object.fromEntries(Object.entries(values).filter(([k,v])=>k in services&&v))}:values
+ if(op==='balance')payload.balance=readBalance()
  if(op==='monitor'&&monitor.value!=='manual')payload.control_port=monitor.value
  if(op==='split')payload.custom=f.custom.value
  if(op==='dns')payload.resolver={type:f.dnsType.value,port:f.dnsPort.value,server:f.dnsIP.value,sni:f.dnsHost.value,path:f.dnsPath.value,cache:f.dnsCache.value==='yes'}
@@ -650,6 +784,7 @@ function flowTarget(line,tag){
  if(!line)return tag
  if(tag.startsWith('live-'))return groupLabel(tag)
  if(tag==='via-iwan')return '专线直出'
+ if(tag==='balance')return '落地调度'
  if(tag==='best')return '落地优选'
  return line.pool.find(x=>x.tag===tag)?.title||tag
 }
@@ -866,6 +1001,8 @@ function lineDetails(detail,line,stopped){
  const bar=node(detail,'div','flex')
  node(bar,'h3','push','主端口 · '+line.listen_port)
  option(bar,'编辑分流','split',null,'primary')
+ if(pool.length>1&&(state.algorithms.length||line.balance))option(bar,'落地调度','balance')
+ balanceStatus(detail,line)
  if(!pool.length)node(detail,'p','muted','当前可设置直出或拒绝规则。添加落地后可选择其他出口。')
  const custom=(line.custom||'').split('\n').filter(x=>x.trim()&&!x.trim().startsWith('#'))
  if(custom.length){
@@ -883,7 +1020,7 @@ function lineDetails(detail,line,stopped){
  node(row,'span','grow',label);node(row,'b','',map.get(policy[k]))
  }
  const row=node(detail,'div','item')
- node(row,'span','muted grow','未匹配流量');node(row,'b','',map.get('exit')||'由派网选路')
+ node(row,'span','muted grow','未匹配流量');node(row,'b','',line.balance?'落地调度':map.get('exit')||'由派网选路')
  }else{
  dataGrid(detail,[['隧道服务器',address(line.server,line.port)],['本地监听',address(line.listen,line.listen_port)],['直出端口',line.extra_port||'未开启'],['实时管理',line.control_port?'本机 '+line.control_port:'未开启']])
  const assigned=state.users.filter(u=>u.paths.includes(name)).map(u=>u.uid)

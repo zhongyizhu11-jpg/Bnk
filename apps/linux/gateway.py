@@ -126,6 +126,16 @@ def generate(target, public, listen, lines, binary):
         stage.rename(target)
 
 
+ENGINE=Path(__file__).resolve().with_name('iwan-engine')
+
+
+def line_engine(default,path):
+    if not any(o.get('type')=='iwan_pool' for o in json.loads(path.read_text()).get('outbounds',[])):
+        return default
+    require(os.access(ENGINE,os.X_OK),'未安装调度核心，请升级网关')
+    return str(ENGINE)
+
+
 def check_config(binary,path):
     result=subprocess.run([binary,'check','-c',path],capture_output=True,timeout=20)
     require(result.returncode==0, 'sing-box 配置校验失败，请检查版本及接口')
@@ -160,6 +170,7 @@ def ready(name):
 def serve(name, binary):
     require(re.fullmatch('iwan[0-9]{1,4}',name),'网卡名不合法')
     config=Path(os.environ.get('CREDENTIALS_DIRECTORY',str(ROOT)))/(name+'.json')
+    binary=line_engine(binary,config)
     check_config(binary,config)
     stopped=False
     def stop(*_):

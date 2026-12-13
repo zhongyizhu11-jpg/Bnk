@@ -31,6 +31,11 @@ jobs:
           python3 -B test_gateway.py
           python3 -B test_panel.py
           python3 -B test_chain.py
+          export IWAN_ENGINE="$RUNNER_TEMP/iwan-engine"
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/zhongyizhu11-jpg/Bnk/a004a0b673218abb92040de6b690d83ac07ef53e/dist/engine/iwan-engine-amd64 -o "$IWAN_ENGINE"
+          echo "f06dddb3f62a86c7d1162c868e7411bcf3e9470f09885f4f816e99e0e7bc544f  $IWAN_ENGINE" | sha256sum -c
+          chmod 755 "$IWAN_ENGINE"
+          python3 -B -m unittest -v test_engine
           mkdir -p "$RUNNER_TEMP/units"
           sed 's@/usr/local/lib/iwan-gateway/sdwand@/usr/bin/true@' iwan-tunnel@.service > "$RUNNER_TEMP/units/iwan-tunnel@.service"
           cp iwan-panel.service iwan-proxy@.service "$RUNNER_TEMP/units/"
@@ -59,6 +64,7 @@ jobs:
             grep -q '登录网关' "$RUNNER_TEMP/page.html"
           done
           sudo bash "$RUNNER_TEMP/iwan-install.sh" --upgrade
+          sudo test -x /usr/local/lib/iwan-gateway/iwan-engine
           sudo /usr/local/sbin/iwan-ops backup
           sudo /usr/local/sbin/iwan-ops status
           sudo systemd-analyze verify /etc/systemd/system/iwan-user@.service /etc/systemd/system/iwan-maintenance.service /etc/systemd/system/iwan-maintenance.timer
@@ -72,6 +78,11 @@ jobs:
           login.request('/api/create',dict(name='iwan0',public='192.0.2.3',listen='127.0.0.1',
               listen_port=31080,server='192.0.2.1',port=8000,mtu=1400,srlinks=1,
               username='ci',password=secrets.token_hex(16),encrypt=1))
+          for op,host in [('egress','8.8.8.8'),('pool','8.8.4.4')]:
+              login.request('/api/'+op,dict(name='iwan0',kind='trojan',secret=secrets.token_hex(16),exit_port=443,sni='example.org',host=host,title='secondary'))
+          login.request('/api/balance',dict(name='iwan0',balance=dict(tcp=2,udp=11)))
+          login.request('/api/monitor',dict(name='iwan0',control_port='auto'))
+          assert login.state()[0]['balance']['udp']==11
           user=dict(uid='ci',port=31081,control=31082,paths=['iwan0'],rules='',final='iwan0')
           login.request('/api/user-save',user)
           login.request('/api/user-start',user)
@@ -96,7 +107,7 @@ jobs:
           sudo test -f /etc/iwan-gateway/admin.key
           sudo test ! -e /usr/local/lib/iwan-gateway/panel.py
       - name: Package gateway without credentials or third party executables
-        run: tar czf "$RUNNER_TEMP/iwan-linux-gateway.tar.gz" README.md *.py *.sh panel.html iwan-*.service iwan-maintenance.timer
+        run: tar czf "$RUNNER_TEMP/iwan-linux-gateway.tar.gz" engine README.md *.py *.sh panel.html iwan-*.service iwan-maintenance.timer
       - uses: actions/upload-artifact@v6
         with:
           name: linux-gateway

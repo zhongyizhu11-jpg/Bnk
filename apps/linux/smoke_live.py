@@ -89,7 +89,7 @@ def main():
         page.set_default_timeout(6000)
         def shot(name):
             if 'SHOTS' in os.environ:
-                page.screenshot(path=Path(os.environ['SHOTS'])/('iwan-beta5-'+name+'.png'))
+                page.screenshot(path=Path(os.environ['SHOTS'])/('iwan-beta6-'+name+'.png'))
         page.goto('http://127.0.0.1:18770')
         page.fill('#key',store.admin)
         page.click('#login button')

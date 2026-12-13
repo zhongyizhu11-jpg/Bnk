@@ -5,6 +5,7 @@ from playwright.sync_api import sync_playwright
 import panel
 from test_gateway import SAMPLE, ALT
 import yaml
+if os.getenv('IWAN_ENGINE'):panel.g.ENGINE=Path(os.environ['IWAN_ENGINE'])
 panel.status=lambda *args:'inactive'
 with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
     store=panel.Store(Path(tmp)/'state',os.environ['SING_BOX'])
@@ -32,7 +33,7 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), w
     def shot(name):
         if 'SHOTS' in os.environ:
-            page.screenshot(path=Path(os.environ['SHOTS'])/('iwan-beta5-'+name+'.png'))
+            page.screenshot(path=Path(os.environ['SHOTS'])/('iwan-beta6-'+name+'.png'))
     def click(label):page.get_by_role('button',name=label,exact=True).click()
     resize(1280)
     shot('login')
@@ -51,7 +52,20 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
         for label in ['概览','设置','落地池','业务分流']:
             click(label)
             assert page.evaluate('document.querySelector(".record").scrollWidth<=document.querySelector(".record").clientWidth+1'), (w,label)
-    resize(390);click('编辑分流');shot('split')
+    resize(390)
+    if os.getenv('IWAN_ENGINE'):
+        click('落地调度')
+        page.select_option('#balEnabled','yes')
+        page.select_option('#balTcp','15')
+        page.select_option('#balUdp','11')
+        page.fill('#balWeights input[data-tag=exit]','3')
+        assert page.locator('#balTcp option').count()==18
+        shot('balance')
+        page.click('#options .primary')
+        page.wait_for_selector('#settings',state='hidden')
+        assert store.profiles()['iwan0']['balance']['weights']['exit']==3
+        shot('balanced')
+    click('编辑分流');shot('split')
     page.select_option('#options [name=github]','exit')
     page.fill('#ruleValue','example.org');page.select_option('#ruleExit','REJECT');page.click('#addRule')
     page.click('#options .primary')
@@ -94,6 +108,14 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
     page.wait_for_selector('#toast',state='hidden')
     shot('pool')
     page.click('#add');shot('add')
+    page.click('#preset summary')
+    text=panel.g.line(SAMPLE)+panel.g.line(dict(ALT,srlinks=321))
+    page.set_input_files('#presetFile',dict(name='iwan.conf',mimeType='text/plain',buffer=text.encode()))
+    page.select_option('#presetChoice','iwan1')
+    assert page.input_value('#config [name=srlinks]')=='321'
+    assert not page.input_value('#config [name=username]')
+    assert not page.input_value('#config [name=password]')
+    shot('preset')
     for field,value in dict(SAMPLE,name='iwan3',public='203.0.113.15',listen='127.0.0.1',listen_port=31083).items():
         if field!='encrypt':
             page.fill('#config [name='+field+']',str(value))

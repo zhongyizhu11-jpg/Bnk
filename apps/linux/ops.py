@@ -78,7 +78,7 @@ def restore(file):
         for name,value in files.items():
             g.save(staged/name,value)
             if re.fullmatch('iwan[0-9]+.json',name):
-                g.check_config('/usr/local/bin/sing-box',staged/name)
+                g.check_config(g.line_engine('/usr/local/bin/sing-box',staged/name),staged/name)
             if name.startswith('user-'):
                 test=Path(d)/name
                 g.save(test,json.dumps(json.loads(value)['config']))
@@ -315,7 +315,7 @@ def uninstall():
         link=Path('/usr/local/sbin/iwan-'+name)
         if link.is_symlink() and str(link.resolve())=='/usr/local/lib/iwan-gateway/'+name+'.py':
             link.unlink()
-    for name in ('gateway.py','subscriptions.py','panel.py','landing.py','relay.py','login.py','ops.py','panel.html','sdwand'):
+    for name in ('gateway.py','subscriptions.py','panel.py','landing.py','relay.py','login.py','ops.py','panel.html','sdwand','iwan-engine'):
         (Path('/usr/local/lib/iwan-gateway')/name).unlink(missing_ok=True)
     subprocess.run(system+['daemon-reload'],check=True)
     print('网关已停用。继续保留 /etc/iwan-gateway、备份、密钥、sing-box 与独立反向代理，请自行核对。')

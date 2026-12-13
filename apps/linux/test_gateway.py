@@ -58,7 +58,7 @@ class Gateway(unittest.TestCase):
     def test_stop_and_resume(self):
         first,second=Mock(),Mock()
         first.poll.return_value=second.poll.return_value=None
-        with patch.object(g,'check_config'),patch.object(g.signal,'signal'),patch.object(g,'ready',side_effect=[False,True,False,True]),patch.object(g.subprocess,'Popen',side_effect=[first,second]) as popen,patch.object(g.time,'sleep',side_effect=[None,None,None,KeyboardInterrupt]):
+        with patch.object(g,'line_engine',return_value='sing-box'),patch.object(g,'check_config'),patch.object(g.signal,'signal'),patch.object(g,'ready',side_effect=[False,True,False,True]),patch.object(g.subprocess,'Popen',side_effect=[first,second]) as popen,patch.object(g.time,'sleep',side_effect=[None,None,None,KeyboardInterrupt]):
             with self.assertRaises(KeyboardInterrupt):
                 g.serve('iwan0','sing-box')
         self.assertEqual(popen.call_count,2)

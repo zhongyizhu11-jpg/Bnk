@@ -8,6 +8,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -107,6 +108,16 @@ func New(p Policy) (*Pool, error) {
 // Replace validates the complete snapshot before committing it.
 // Removed paths drain existing sessions. An explicit failure invalidates them.
 func (p *Pool) Replace(samples []Sample) error {
+	return p.refresh(samples, "", true)
+}
+
+// Refresh updates health and load, applying EWMA only to the newly observed path.
+// An empty measuredID means no new latency measurement is available.
+func (p *Pool) Refresh(samples []Sample, measuredID string) error {
+	return p.refresh(samples, measuredID, false)
+}
+
+func (p *Pool) refresh(samples []Sample, measuredID string, full bool) error {
 	seen := map[string]bool{}
 	for _, s := range samples {
 		if s.ID == "" || seen[s.ID] || s.Weight < 1 || s.Weight > 10000 || s.LossPercent > 100 || s.Load > 1 {
@@ -122,6 +133,7 @@ func (p *Pool) Replace(samples []Sample) error {
 	p.Lock()
 	defer p.Unlock()
 	next := map[string]*node{}
+	oldList := p.list
 	p.list = nil
 	for _, s := range samples {
 		n := p.nodes[s.ID]
@@ -132,11 +144,13 @@ func (p *Pool) Replace(samples []Sample) error {
 			s.Healthy = false
 		}
 		if s.Healthy {
-			if n.measured {
-				n.average = .8*n.average + .2*s.Latency
-			} else {
-				n.average = s.Latency
-				n.measured = true
+			if full || s.ID == measuredID {
+				if n.measured {
+					n.average = .8*n.average + .2*s.Latency
+				} else {
+					n.average = s.Latency
+					n.measured = true
+				}
 			}
 			p.list = append(p.list, n)
 		} else {
@@ -146,7 +160,7 @@ func (p *Pool) Replace(samples []Sample) error {
 		next[s.ID] = n
 	}
 	p.nodes = next
-	if p.policy.Mode == ConsistentHash {
+	if p.policy.Mode == ConsistentHash && !slices.Equal(oldList, p.list) {
 		p.ring = nil
 		for _, n := range p.list {
 			for i := 0; i < 64; i++ {
@@ -306,4 +320,23 @@ func (p *Pool) Release(f Flow) {
 		n.active--
 		delete(p.sessions, f)
 	}
+}
+
+// Reserve is for callers such as sing-box that already own the session lifetime.
+// It counts parallel sockets independently even if a five-tuple is reused.
+func (p *Pool) Reserve(f Flow, warmup string) (string, func(), error) {
+	if !f.Source.IsValid() || !f.Destination.IsValid() || (f.Network != "tcp" && f.Network != "udp") {
+		return "", nil, ErrInvalid
+	}
+	p.Lock()
+	defer p.Unlock()
+	if len(p.list) == 0 {
+		return "", nil, ErrOffline
+	}
+	n := p.nodes[warmup]
+	if n == nil || !n.Healthy {
+		n = p.pick(f)
+	}
+	n.active++
+	return n.ID, sync.OnceFunc(func() { p.Lock(); n.active--; p.Unlock() }), nil
 }

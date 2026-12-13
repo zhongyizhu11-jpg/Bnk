@@ -8,6 +8,8 @@ StartLimitBurst=8
 [Service]
 Type=simple
 DynamicUser=yes
+RuntimeDirectory=iwan-proxy-%i
+RuntimeDirectoryMode=0700
 LoadCredential=%i.json:/etc/iwan-gateway/%i.json
 ExecStart=/usr/bin/python3 -I /usr/local/lib/iwan-gateway/gateway.py --binary /usr/local/bin/sing-box serve %i
 Restart=on-failure
