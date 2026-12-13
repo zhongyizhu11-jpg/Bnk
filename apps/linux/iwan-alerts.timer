@@ -1,0 +1,8 @@
+[Unit]
+Description=iWAN check service and quota counts (opt-in)
+[Timer]
+OnActiveSec=30
+OnUnitActiveSec=2min
+AccuracySec=10
+[Install]
+WantedBy=timers.target

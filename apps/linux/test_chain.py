@@ -16,6 +16,91 @@ LOCAL='127.0.0.1'
 
 
 class Loopback(unittest.TestCase):
+    def test_wireguard_loopback(self):
+        import base64
+        from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+        from cryptography.hazmat.primitives.serialization import Encoding,PrivateFormat,PublicFormat,NoEncryption
+        if 'with_wireguard' not in subprocess.check_output([os.environ['SING_BOX'],'version'],text=True):
+            self.skipTest('requires sing-box with_wireguard')
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        def keypair():
+            k=X25519PrivateKey.generate()
+            return [base64.b64encode(x).decode() for x in (
+                k.private_bytes(Encoding.Raw,PrivateFormat.Raw,NoEncryption()),
+                k.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw))]
+        def port():
+            with socket.socket() as s:
+                s.bind((LOCAL,0))
+                return s.getsockname()[1]
+        local_priv,local_pub=keypair()
+        remote_priv,remote_pub=keypair()
+        with socket.socket(type=socket.SOCK_DGRAM) as u:
+            u.bind((LOCAL,0))
+            wg_port=u.getsockname()[1]
+        with socket.socket() as tcp:
+            tcp.bind((LOCAL,0))
+            tcp.listen()
+            tcp.settimeout(5)
+            target=tcp.getsockname()[1]
+            ready,client=port(),port()
+            inbound=dict(type='direct',listen=LOCAL,listen_port=ready,override_address=LOCAL,override_port=target)
+            server=dict(type='wireguard',tag='peer',system=False,mtu=1280,listen_port=wg_port,
+                        private_key=remote_priv,address=['10.234.1.1/32'],bind_interface='lo',
+                        peers=[dict(public_key=local_pub,allowed_ips=['10.234.1.2/32'])])
+            self.start_core(dict(log={'disabled':True},inbounds=[inbound],endpoints=[server],outbounds=[dict(type='direct',tag='local')],
+                                 route=dict(final='local',rules=[dict(inbound='peer',action='route',outbound='local',override_address=LOCAL)])),ready)
+            tcp.accept()[0].close()
+            endpoint=panel.wireguard(dict(secret=local_priv,peer_key=remote_pub,addresses='10.234.1.2/32',
+                                          exit_port=wg_port),LOCAL)
+            cfg=dict(log={'disabled':True},inbounds=[dict(inbound,listen_port=client,override_address='192.0.2.9')],outbounds=[dict(type='direct',tag='via-iwan',bind_interface='lo')],
+                     endpoints=[endpoint],route=dict(final='exit'))
+            self.start_core(cfg,client)
+            with socket.create_connection((LOCAL,client),timeout=5) as c:
+                c.sendall(b'wireguard')
+                for _ in range(2):
+                    with tcp.accept()[0] as conn:
+                        conn.settimeout(5)
+                        read=conn.recv(9,socket.MSG_WAITALL)
+                        if read:
+                            self.assertEqual(read,b'wireguard')
+                            conn.sendall(b'ok')
+                            break
+                self.assertEqual(c.recv(2,socket.MSG_WAITALL),b'ok')
+            with socket.socket(type=socket.SOCK_DGRAM) as udp, socket.socket(type=socket.SOCK_DGRAM) as sender:
+                udp.settimeout(5)
+                sender.settimeout(5)
+                udp.bind((LOCAL,target))
+                sender.sendto(b'wg-udp',(LOCAL,client))
+                data,peer=udp.recvfrom(64)
+                self.assertEqual(data,b'wg-udp')
+                udp.sendto(b'ack',peer)
+                self.assertEqual(sender.recv(64),b'ack')
+
+    def test_fake_dual_stack(self):
+        import ipaddress
+        import struct
+        import subscriptions
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        with socket.socket() as sock:
+            sock.bind((LOCAL,0))
+            port=sock.getsockname()[1]
+        node,_=gateway.pair(LOCAL,LOCAL,'iwan0',30112)
+        cfg=json.loads(subscriptions.render([node],'singfake'))
+        cfg['inbounds']=[dict(type='direct',listen=LOCAL,listen_port=port)]
+        cfg['route']['rules']=[dict(action='hijack-dns')]
+        cfg.pop('experimental');cfg['log']=dict(disabled=True)
+        self.start_core(cfg,port)
+        with socket.socket(type=socket.SOCK_DGRAM) as resolver:
+            resolver.settimeout(3)
+            for qtype,network,length in [(1,'198.18.0.0/15',4),(28,'2001:2::/48',16)]:
+                req=struct.pack('!6H',123,256,1,0,0,0)+b'\x07example\x03org\0'+struct.pack('!HH',qtype,1)
+                resolver.sendto(req,(LOCAL,port))
+                result=resolver.recv(512)
+                self.assertEqual(struct.unpack('!H',result[6:8])[0],1)
+                self.assertIn(ipaddress.ip_address(result[-length:]),ipaddress.ip_network(network))
+
     def test_manual_switch(self):
         import relay
         if 'with_clash_api' not in subprocess.check_output([os.environ['SING_BOX'],'version'],text=True):
@@ -64,7 +149,7 @@ class Loopback(unittest.TestCase):
         cfg['route']['rules']=[]
         cfg['outbounds'][0]['bind_interface']='lo'
         self.start_core(cfg,entry)
-        u=relay.build(dict(uid='alice',port=frontend,control=control,paths=['iwan0'],rules='',final='iwan0'),
+        u=relay.build(dict(uid='alice',port=frontend,control=control,paths=['iwan0'],allow='127.0.0.1/32',rules='',final='iwan0'),
                       {'iwan0':dict(node=node,inbound=cfg['inbounds'][0])})
         self.start_core(u['config'],frontend)
         with socket.socket() as tcp:
@@ -86,6 +171,14 @@ class Loopback(unittest.TestCase):
                     stats=relay.sample(u,0)
                     self.assertGreater(stats['used'],0)
                     self.assertGreater(stats['connections'],0)
+                    session=next(r for r in relay.sessions(u)['rows'] if r['up']>=10)
+                    self.assertEqual(session['network'],'tcp')
+                    self.assertIn('iwan0',session['chain'])
+                    with self.assertRaises(ValueError):
+                        relay.close_sessions(u,'../../')
+                    relay.close_sessions(u,session['id'])
+                    self.assertEqual(c.recv(1),b'')
+                    relay.close_sessions(u,'all')
 
     def test_distinct_landing_addresses(self):
         self.tmp=tempfile.TemporaryDirectory()
@@ -116,7 +209,7 @@ class Loopback(unittest.TestCase):
             cfg['outbounds'].append(dict(tag=tag,type='shadowsocks',server=LOCAL,server_port=dest,
                                          method=node['cipher'],password=key,detour='via-iwan'))
         cfg['route']['final']='exit'
-        panel.split(cfg,dict(youtube='exit-b',media='exit',udp='exit-b'))
+        panel.split(cfg,dict(youtube='exit-b',media='exit',udp='exit-b'),'DOMAIN,custom.example,exit-b')
         self.start_core(cfg,entry)
         client=port()
         local=dict(type='direct',listen=LOCAL,listen_port=client,override_address=LOCAL,override_port=target)
@@ -124,7 +217,7 @@ class Loopback(unittest.TestCase):
         self.start_core(dict(log={'disabled':True},inbounds=[local],outbounds=[upstream]),client)
         # Ignore the empty readiness connection if forwarded.
         for domain,expected in [('www.youtube.com','127.0.0.3'),('netflix.com','127.0.0.2'),
-                                ('example.org','127.0.0.2')]:
+                                ('example.org','127.0.0.2'),('custom.example','127.0.0.3')]:
             with socket.create_connection((LOCAL,client),timeout=4) as c:
                 data=f'GET / HTTP/1.1\r\nHost: {domain}\r\n\r\n'.encode()
                 c.sendall(data)

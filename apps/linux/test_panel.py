@@ -15,6 +15,77 @@ from test_gateway import SAMPLE, ALT
 
 
 class Panel(unittest.TestCase):
+    def test_optional_diagnostics(self):
+        import ops
+        self.assertEqual(ops.mtu_search(1440,lambda size:size<=1367),1367)
+        self.assertIsNone(ops.mtu_search(1440,lambda size:False))
+        private=dict(lines=[dict(tunnel='active',proxy='inactive',ready=False,name='sensitive')],
+                     users=[dict(service='failed',valid=False,uid='private_user')])
+        self.assertEqual(ops.alert_counts(private),[1,1,1])
+        with patch.object(ops,'ALERTS',self.root/'settings'),patch.object(ops,'LAST',self.root/'last'),              patch('ops.login.request',return_value=private),patch('ops.http.client.HTTPSConnection') as connection:
+            ops.check_alerts()
+            connection.assert_not_called()
+            ops.write(ops.ALERTS,json.dumps(dict(chat='9',token='dummy')))
+            response=connection.return_value.getresponse.return_value
+            response.status=200
+            response.read.return_value=b'{"ok":true}'
+            ops.check_alerts()
+            ops.check_alerts()
+            request=connection.return_value.request
+            self.assertEqual(request.call_count,1)
+            self.assertNotIn('private_user',str(request.call_args))
+            self.assertNotIn('sensitive',str(request.call_args))
+            private['lines'].clear()
+            ops.check_alerts()
+            self.assertEqual(request.call_count,2)
+
+    def test_reality_uri(self):
+        if 'with_utls' not in subprocess.check_output([self.s.binary,'version'],text=True):
+            self.skipTest('requires sing-box with_utls')
+        act=self.s.act
+        act('create',self.sample)
+        pub=base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip('=')
+        link='vless://6a202681-2432-445e-99fd-91f12302e533@8.8.8.8:443?security=reality&sni=example.org&fp=chrome&sid=a7&pbk='+pub
+        for suffix in ['&insecure=1','&sid=01','&security=tls']:
+            with self.assertRaises(ValueError):
+                act('import',dict(name='iwan0',text=link+suffix))
+        act('import',dict(name='iwan0',text=link))
+        self.assertEqual(panel.landings(self.s.config('iwan0'))['exit']['tls']['reality']['public_key'],pub)
+
+    def test_endpoint_and_custom_rules(self):
+        if 'with_wireguard' not in subprocess.check_output([self.s.binary,'version'],text=True):
+            self.skipTest('requires sing-box with_wireguard')
+        act=self.s.act
+        act('create',self.sample)
+        key=lambda:base64.b64encode(os.urandom(32)).decode()
+        data=dict(name='iwan0',kind='wireguard',host='8.8.8.8',exit_port=51820,
+                  secret=key(),peer_key=key(),psk=key(),addresses='10.51.1.2/32,fd00::2/128')
+        with self.assertRaises(ValueError):
+            act('egress',dict(data,secret='bad'))
+        act('egress',data)
+        act('pool',dict(name='iwan0',kind='trojan',host='8.8.4.4',exit_port=443,sni='example.org',secret='private',title='第二落地'))
+        line=act('state',{})['lines'][0]
+        self.assertNotIn(data['secret'],str(line))
+        self.assertEqual(line['pool'][0]['kind'],'wireguard')
+        act('create',dict(ALT,public=self.sample['public'],listen='127.0.0.1'))
+        for op in ('follow','share'):
+            with self.assertRaises(ValueError):
+                act(op,dict(name='iwan1',source='iwan0'))
+        tag=line['pool'][1]['tag']
+        custom='NETWORK,udp,'+tag+'\nDOMAIN,example.org,REJECT'
+        act('split',dict(name='iwan0',policy={'github':'best'},custom=custom))
+        with self.assertRaises(ValueError):
+            act('pool',dict(name='iwan0',kind='direct',target=tag))
+        act('edit',dict(self.sample,mtu=1360))
+        cfg=self.s.config('iwan0')
+        self.assertEqual(panel.policy(cfg),{'github':'best'})
+        self.assertEqual(cfg['endpoints'][0]['detour'],'via-iwan')
+        self.assertIn(tag,str(cfg['route']['rules']))
+        act('split',dict(name='iwan0',policy={},custom=''))
+        act('pool',dict(name='iwan0',kind='direct',target=tag))
+        act('egress',dict(name='iwan0',kind='direct'))
+        self.assertNotIn('endpoints',self.s.config('iwan0'))
+
     def test_rule_refresh(self):
         if "with_clash_api" not in subprocess.check_output([self.s.binary,"version"],text=True):
             self.skipTest("requires sing-box with_clash_api")
@@ -242,7 +313,7 @@ class Panel(unittest.TestCase):
         record=self.s.users()['gamer']
         self.assertFalse(relay.valid(record,dict(used=10485760)))
         self.assertFalse(relay.valid(dict(record,expires=1),{}))
-        for bad in [dict(rules='NETWORK,tcp,iwan2'),dict(port=31080),dict(uid='../../'),dict(paths=['iwan1'],game='iwan0')]:
+        for bad in [dict(allow='not-a-network'),dict(rules='NETWORK,tcp,iwan2'),dict(port=31080),dict(uid='../../'),dict(paths=['iwan1'],game='iwan0')]:
             with self.assertRaises(ValueError):
                 act('user-save',dict(u,**bad))
         with patch('panel.status',return_value='active'):
@@ -319,8 +390,10 @@ class Panel(unittest.TestCase):
             self.assertEqual(login.state(),[])
             login.request('/api/create',self.sample)
             self.assertEqual(login.state()[0]['name'],'iwan0')
-            with patch.object(self.s,'admin','wrong-key'),self.assertRaises(ValueError):
-                login.state()
+            with patch.object(self.s,'admin','wrong-key'):
+                for _ in range(16):
+                    with self.assertRaises(ValueError):
+                        login.state()
 
     def test_vps_policy(self):
         act=self.s.act
@@ -543,7 +616,7 @@ class Panel(unittest.TestCase):
             self.assertNotIn(SAMPLE['password'],doc)
             if fmt in ('stash','mihomo','provider'):
                 self.assertEqual(yaml.safe_load(doc)['proxies'],nodes)
-            if fmt in ('outbounds','singbox'):
+            if fmt in ('outbounds','singbox','singfake'):
                 f=self.root/'check.json'
                 f.write_text(doc)
                 subprocess.run([self.s.binary,'check','-c',f],check=True)

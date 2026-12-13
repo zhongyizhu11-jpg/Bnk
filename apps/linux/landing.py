@@ -60,15 +60,20 @@ def uri(text):
         body=decode(raw)+'#'+label
     u=urlsplit(scheme+'://'+body)
     q=parse_qs(u.query,strict_parsing=True,keep_blank_values=True)
-    g.require(not (set(q)-{'security','type','sni','allowInsecure','insecure','serverName','host','path','serviceName','flow','encryption'})
+    g.require(not (set(q)-{'security','type','sni','allowInsecure','insecure','serverName','host','path','serviceName','flow','encryption','pbk','sid','fp'})
               and all(len(v)==1 for v in q.values()) and q.get('encryption',['none'])==['none']
-              and q.get('security',['tls'])==['tls'] and u.path in ('','/'),'不支持的传输')
+              and q.get('security',['tls'])[0] in ('tls','reality') and u.path in ('','/'),'不支持的传输')
     for key in ('insecure','allowInsecure'):
         g.require(q.get(key,['0'])[0] in ('0','false'),'禁止跳过证书校验')
     item=dict(kind=scheme,host=u.hostname,exit_port=u.port,title=unquote(u.fragment),
               sni=q.get('sni',q.get('serverName',['']))[0],secret=unquote(u.username or ''))
     item['transport']=transport(*(q.get(k,[''])[0] for k in ('type','path','host','serviceName')))
     item['flow']=q.get('flow',[''])[0]
+    if q.get('security')==['reality']:
+        g.require(scheme=='vless','仅支持 VLESS REALITY')
+        item['reality']=dict(public_key=q['pbk'][0],short_id=q.get('sid',[''])[0],fingerprint=q.get('fp',['chrome'])[0])
+    else:
+        g.require(not set(q).intersection({'pbk','sid','fp'}),'传输参数不匹配')
     if scheme=='ss':
         auth=unquote(u.netloc.rsplit('@',1)[0])
         if ':' not in auth:

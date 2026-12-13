@@ -1,0 +1,16 @@
+[Unit]
+Description=iWAN aggregate alerts (opt-in)
+After=network-online.target iwan-panel.service
+ConditionPathExists=/etc/iwan-alerts.json
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/iwan-gateway/ops.py check-alerts
+StateDirectory=iwan-alerts
+StateDirectoryMode=0700
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+UMask=0077
+TimeoutStartSec=90
+LimitCORE=0

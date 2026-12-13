@@ -53,15 +53,49 @@ def counters(name):
         return [None,None]
 
 
+def wireguard(data,host):
+    def key(value):
+        decoded=base64.b64decode(value,validate=True)
+        g.require(len(decoded)==32 and any(decoded),'WireGuard 密钥无效')
+        return value
+    addresses=[ipaddress.ip_interface(a.strip()) for a in data['addresses'].split(',')]
+    g.require(0<len(addresses)<=2 and len({a.version for a in addresses})==len(addresses)
+              and all(not (a.ip.is_unspecified or a.ip.is_multicast or a.ip.is_loopback) for a in addresses),
+              'WireGuard 地址无效')
+    peer=dict(address=host,port=g.number(data['exit_port'],1,65535),public_key=key(data['peer_key']),
+              allowed_ips=['0.0.0.0/0' if a.version==4 else '::/0' for a in addresses])
+    if data.get('psk'):
+        peer['pre_shared_key']=key(data['psk'])
+    return dict(type='wireguard',tag='exit',system=False,detour='via-iwan',
+                mtu=g.number(data.get('wg_mtu',1280),1280,1420),private_key=key(data['secret']),
+                address=[str(a) for a in addresses],peers=[peer])
+
+
+def remote_host(out):
+    return out['peers'][0]['address'] if out['type']=='wireguard' else out['server']
+
+
+def store_pool(cfg,items):
+    items=list(items)
+    cfg['outbounds']=[cfg['outbounds'][0]]+[o for o in items if o['type']!='wireguard']
+    endpoints=[o for o in items if o['type']=='wireguard']
+    if endpoints:
+        cfg['endpoints']=endpoints
+    else:
+        cfg.pop('endpoints',None)
+
+
 def make_exit(data):
     kind=data['kind']
     if kind=='direct':
         return None
-    g.require(kind in ('shadowsocks','trojan','vless','socks5','hysteria2','tuic','vmess','anytls'),'不支持的落地类型')
+    g.require(kind in ('wireguard','shadowsocks','trojan','vless','socks5','hysteria2','tuic','vmess','anytls'),'不支持的落地类型')
     host=g.ip(data['host'])
     addr=ipaddress.ip_address(host)
     g.require(addr.is_global and not addr.is_reserved and not addr.is_loopback
               and not addr.is_link_local and not getattr(addr,'ipv4_mapped',None),'需要公网 IP')
+    if kind=='wireguard':
+        return wireguard(data,host)
     out=dict(tag='exit',type=kind,server=host,server_port=g.number(data['exit_port'],1,65535),
              detour='via-iwan')
     secret=g.field(data['secret'])
@@ -85,6 +119,14 @@ def make_exit(data):
             re.fullmatch('[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?',part)
             for part in domain.split('.')),'证书域名错误')
         out['tls']=dict(enabled=True,server_name=domain,insecure=False)
+        if data.get('reality'):
+            reality=data['reality']
+            g.require(kind=='vless' and re.fullmatch('[a-zA-Z0-9_-]{43}',reality['public_key']) and
+                      re.fullmatch('(?:[A-Fa-f0-9]{2}){0,8}',reality.get('short_id','')) and
+                      reality.get('fingerprint','chrome') in ('chrome','firefox','safari','ios','edge','android'),
+                      'REALITY 参数无效')
+            out['tls'].update(utls=dict(enabled=True,fingerprint=reality.get('fingerprint','chrome')),
+                              reality=dict(enabled=True,public_key=reality['public_key'],short_id=reality.get('short_id','')))
         if kind=='tuic':
             import uuid
             out.update(uuid=str(uuid.UUID(data['uuid'])),password=secret)
@@ -105,10 +147,10 @@ def set_exit(cfg,out,nodes):
     g.require(base['tag']=='via-iwan' and base['type']=='direct' and base.get('bind_interface'),
               '缺少专线出口')
     if out:
-        g.require(not any(n['server']==out['server'] for n in nodes),'不能使用本机作为落地')
-    others=[x for x in cfg['outbounds'][1:] if x['tag']!='exit']
+        g.require(not any(n['server']==remote_host(out) for n in nodes),'不能使用本机作为落地')
+    others=[x for x in landings(cfg).values() if x['tag']!='exit']
     g.require(out or not others,'请先移除其他落地')
-    cfg['outbounds']=[base,out]+others if out else [base]
+    store_pool(cfg,[out]+others if out else [])
     cfg['route']['final']='exit' if out else 'via-iwan'
 
 
@@ -117,12 +159,18 @@ CATEGORIES={
     'netflix':['netflix.com','nflxvideo.net','nflximg.net','nflxso.net'],
     'telegram':['telegram.org','telegram.me','t.me','telesco.pe'],
     'github':['github.com','githubusercontent.com','githubassets.com'],
+    'tiktok':['tiktok.com','tiktokcdn.com','tiktokv.com'],
+    'apple':['apple.com','icloud.com','mzstatic.com'],
+    'google':['google.com','googleapis.com','gstatic.com','googleusercontent.com'],
+    'microsoft':['microsoft.com','live.com','office.com','windowsupdate.com'],
+    'wechat':['wechat.com','weixin.qq.com','qq.com'],
     'game':BUSINESS['游戏加速'],'media':BUSINESS['流媒体'],'ai':BUSINESS['AI 服务']
 }
 
 
 def landings(cfg):
-    return {out['tag']:out for out in cfg['outbounds'] if out.get('detour')=='via-iwan'}
+    items=[o for o in cfg['outbounds']+cfg.get('endpoints',[]) if o.get('detour')=='via-iwan']
+    return {o['tag']:o for o in sorted(items,key=lambda o:o['tag']!='exit')}
 
 
 def listener(cfg,tag):
@@ -153,21 +201,21 @@ def change_pool(cfg,data,nodes,profile):
     if data['kind']=='direct':
         g.require(tag and tag not in policy(cfg).values(),'请先解除业务引用')
         fixed_port(cfg,tag,'')
-        cfg['outbounds'].remove(pool[tag])
+        pool.pop(tag)
+        store_pool(cfg,pool.values())
         labels.pop(tag,None)
         return
     title=data['title'].strip()
     g.require(re.fullmatch(r'[一-鿿A-Za-z0-9 _.-]{1,32}',title)
               and title not in [v for k,v in labels.items() if k!=tag],'落地名称无效或重复')
     out=make_exit(data)
-    g.require(not any(n['server']==out['server'] for n in nodes),'不能使用本机作为落地')
+    g.require(not any(n['server']==remote_host(out) for n in nodes),'不能使用本机作为落地')
     if not tag:
         g.require(len(pool)<16,'每条专线最多 16 个落地')
         tag='exit-'+secrets.token_hex(6)
-        cfg['outbounds'].append(out)
-    else:
-        cfg['outbounds'][cfg['outbounds'].index(pool[tag])]=out
     out['tag']=tag
+    pool[tag]=out
+    store_pool(cfg,pool.values())
     labels[tag]=title
 
 
@@ -180,12 +228,12 @@ def policy(cfg):
         for key,domains in CATEGORIES.items():
             if rule.get('domain_suffix')==domains:
                 choices[key]=rule['outbound']
-        if rule.get('network')=='udp':
+        if rule.get('network')=='udp' and rule.get('action')=='route':
             choices['udp']=rule['outbound']
     return choices
 
 
-def split(cfg,choices):
+def split(cfg,choices,custom=''):
     pool=landings(cfg)
     allowed={'via-iwan',*pool}
     if len(pool)>1:
@@ -198,12 +246,16 @@ def split(cfg,choices):
                                      url='https://www.gstatic.com/generate_204',interval='3m',
                                      tolerance=50,interrupt_exist_connections=False))
     rules=cfg['route']['rules']
-    rules[:]=[r for r in rules if r.get('inbound')!='phone']
-    if not choices:
+    rules[:]=[r for r in rules if r.get('inbound') not in ('phone',['phone'])]
+    if not choices and not custom:
         return
-    g.require(cfg['route']['final']=='exit','请先设置落地')
-    if any(k in choices for k in CATEGORIES):
+    if choices:
+        g.require(cfg['route']['final']=='exit','请先设置落地')
+    extra=relay.route_list(custom,allowed-{'best'})
+    if any(k in choices for k in CATEGORIES) or any(relay.needs_sniff(r) for r in extra):
         rules.insert(0,dict(inbound='phone',action='sniff',timeout='300ms'))
+    # List form distinguishes user-defined rules from built-in categories on round trips.
+    rules.extend(dict(r,inbound=['phone']) for r in extra)
     for key,domains in CATEGORIES.items():
         if key in choices:
             rules.append(dict(inbound='phone',domain_suffix=domains,action='route',outbound=choices[key]))
@@ -224,17 +276,18 @@ def dedicated(cfg,port=None,password=None):
         rules.append(dict(inbound='dedicated',action='route',outbound='via-iwan'))
 
 
-def inherit_landings(cfg,source):
+def inherit_landings(cfg,source,custom=''):
     """Replicate the named pool but retain the member's own dialer, DNS and listeners."""
     pool=landings(source)
+    g.require(not source.get('endpoints'),'WireGuard 需要每条线路独立密钥')
     g.require('exit' in pool,'请先解除共享关系')
     for item in cfg['inbounds']:
         if item['tag'].startswith('fixed-'):
             g.require(item['tag'][6:] in pool,'固定端口仍在引用该落地')
     choices=policy(cfg)
-    cfg['outbounds']=[cfg['outbounds'][0],*pool.values()]
+    store_pool(cfg,pool.values())
     cfg['route']['final']='exit'
-    split(cfg,choices)
+    split(cfg,choices,custom)
 
 
 def inherit_names(dest,source):
@@ -377,7 +430,7 @@ class Store:
     def user_state(self,user):
         stats=relay.metrics(user)
         return dict({k:user[k] for k in ('uid','control','paths','game','rules','quota','expires')},
-                    mode='manual',port=user['node']['port'],final=user['config']['route']['final'],
+                    allow=user.get('allow',''),mode='manual',port=user['node']['port'],final=user['config']['route']['final'],
                     remote_count=sum(1 for x in user.get('remote','').splitlines() if x.strip() and not x.lstrip().startswith('#')),
                     selectable=any(r.get('outbound')=='AUTO' for r in user['config']['route']['rules'])
                                or user['config']['route']['final']=='AUTO',
@@ -446,6 +499,12 @@ class Store:
                                    capture_output=True,check=True,timeout=5).stdout
                 return dict(png=base64.b64encode(png).decode())
             return dict(path=path)
+        if op in ('user-connections','user-close'):
+            g.require(status(uid,'user')=='active','用户未启用')
+            if op=='user-close':
+                relay.close_sessions(user,data['id'])
+                return {}
+            return relay.sessions(user)
         if op=='user-select':
             g.require(status(uid,'user')=='active','用户未启用')
             relay.select(user,data['path'])
@@ -488,6 +547,7 @@ class Store:
         profiles=self.profiles()
         followers=[n['name'] for n in nodes if profiles.get(n['name'],{}).get('follow')==name]
         following=profiles.get(name,{}).get('follow')
+        custom=profiles.get(name,{}).get('custom','')
         if following:
             g.require(op not in ('egress','pool','share','sync','import'),'请到来源线路管理落地')
         if followers:
@@ -543,7 +603,7 @@ class Store:
             if source:
                 g.require(not landings(cfg) and name!=source and any(n['name']==source for n in nodes)
                           and not profiles.get(source,{}).get('follow'),'必须选择独立来源和空线路')
-                inherit_landings(cfg,self.config(source))
+                inherit_landings(cfg,self.config(source),custom)
                 meta['follow']=source
                 meta.pop('managed',None)
                 inherit_names(meta,profiles.get(source,{}))
@@ -573,15 +633,16 @@ class Store:
                 pool=landings(cfg)
                 if op=='sync' and managed.get(title) in pool:
                     tag=managed[title]
-                    g.require(not any(n['server']==out['server'] for n in nodes),'地址错误')
+                    g.require(not any(n['server']==remote_host(out) for n in nodes),'地址错误')
                     replacement=dict(out,tag=tag)
                     if pool[tag]!=replacement:
-                        cfg['outbounds'][cfg['outbounds'].index(pool[tag])]=replacement
+                        pool[tag]=replacement
+                        store_pool(cfg,pool.values())
                         added+=1
                     continue
                 if any(dict(old,tag='exit')==dict(out,tag='exit') for old in pool.values()):
                     continue
-                g.require(len(pool)<16 and not any(n['server']==out['server'] for n in nodes),'容量或地址错误')
+                g.require(len(pool)<16 and not any(n['server']==remote_host(out) for n in nodes),'容量或地址错误')
                 title=title or '节点'+str(len(pool)+1)
                 if not pool:
                     set_exit(cfg,dict(out,tag='exit'),nodes)
@@ -597,13 +658,14 @@ class Store:
                         label=title[:28]+' '+str(j)
                         j+=1
                     names[tag]=label
-                    cfg['outbounds'].append(dict(out,tag=tag))
+                    pool[tag]=dict(out,tag=tag)
+                    store_pool(cfg,pool.values())
                 if op=='sync':
                     managed[title]=tag
                 added+=1
             if not added:
                 return dict(added=0)
-            split(cfg,choices)
+            split(cfg,choices,custom)
             changes={jf:json.dumps(cfg,indent=2),'profiles.json':json.dumps(profiles)}
         elif op in ('pool','pin'):
             cfg=self.config(name)
@@ -612,14 +674,16 @@ class Store:
                 meta=profiles.setdefault(name,{})
                 change_pool(cfg,data,nodes,meta)
                 meta['managed']={k:v for k,v in meta.get('managed',{}).items() if v!=data.get('target')}
-                split(cfg,choices)
+                split(cfg,choices,custom)
             else:
                 fixed_port(cfg,data['target'],data['pin_port'])
             changes={jf:json.dumps(cfg,indent=2),'profiles.json':json.dumps(profiles)}
         elif op=='split':
             cfg=self.config(name)
-            split(cfg,data['policy'])
-            changes={jf:json.dumps(cfg,indent=2)}
+            custom=data.get('custom',custom).strip()
+            split(cfg,data['policy'],custom)
+            profiles.setdefault(name,{})['custom']=custom
+            changes={jf:json.dumps(cfg,indent=2),'profiles.json':json.dumps(profiles)}
         elif op=='dedicated':
             cfg=self.config(name)
             raw=data['extra_port']
@@ -637,9 +701,10 @@ class Store:
                 g.require(len(landings(cfg))<=1,'请先删除附加落地')
                 if landings(cfg):
                     fixed_port(cfg,'exit','')
+            choices=policy(cfg)
             set_exit(cfg,out,nodes)
+            split(cfg,choices if out else {},custom)
             if not out:
-                split(cfg,{})
                 dedicated(cfg)
             stored=profiles.get(name,{})
             stored.pop('landing',None)
@@ -682,20 +747,22 @@ class Store:
                     cfg['dns']=saved['dns']
                 if saved['route']['final']=='exit':
                     pool=landings(saved)
-                    g.require(all(out['server']!=public for out in pool.values()),'本机地址与已有落地冲突')
+                    g.require(all(remote_host(out)!=public for out in pool.values()),'本机地址与已有落地冲突')
                     if item==node:
-                        cfg['outbounds'].extend(pool.values())
+                        store_pool(cfg,pool.values())
                         cfg['route']['final']='exit'
-                        split(cfg,policy(saved))
+                        split(cfg,policy(saved),custom)
                         for extra in saved['inbounds'][1:]:
                             cfg['inbounds'].append(dict(extra,listen=listen))
                             target='via-iwan' if extra['tag']=='dedicated' else extra['tag'].removeprefix('fixed-')
                             cfg['route']['rules'].append(dict(inbound=extra['tag'],action='route',outbound=target))
+            if old and cfg['route']['final']=='via-iwan' and custom:
+                split(cfg,{},custom)
             changes={cf:g.line(params),jf:json.dumps(cfg,indent=2)}
         if op in ('egress','pool','share','import','sync'):
             for child in followers:
                 shadow=self.config(child)
-                inherit_landings(shadow,cfg)
+                inherit_landings(shadow,cfg,profiles[child].get('custom',''))
                 inherit_names(profiles[child],profiles.get(name,{}))
                 state=status(child,'proxy')
                 g.require(state in ('inactive','failed') or (op=='sync' and state=='active'),
@@ -705,11 +772,15 @@ class Store:
                 changes[child+'.json']=json.dumps(shadow,indent=2)
             changes['profiles.json']=json.dumps(profiles)
         if changes.get(jf):
+            wg_keys=set()
             used={18770,18771}
             for u in self.users().values():
                 used.update((u['control'],u['node']['port']))
             for item in nodes:
                 current=cfg if item['name']==name else self.config(item['name'])
+                for peer in current.get('endpoints',[]):
+                    g.require(peer['private_key'] not in wg_keys,'每条 WireGuard 落地应使用独立密钥')
+                    wg_keys.add(peer['private_key'])
                 for inbound in current['inbounds']:
                     p=inbound['listen_port']
                     g.require(p not in used,'监听端口冲突')
@@ -757,7 +828,7 @@ class API(BaseHTTPRequestHandler):
         self.send_header('Cache-Control','no-store')
         self.send_header('Referrer-Policy','no-referrer')
         self.send_header('X-Content-Type-Options','nosniff')
-        self.send_header('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        self.send_header('Content-Security-Policy',"default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
         if filename:
             self.send_header('Content-Disposition','attachment; filename="'+filename+'"')
         self.end_headers()
@@ -782,6 +853,12 @@ class API(BaseHTTPRequestHandler):
             ok,self.session_token=store.authenticate(auth,self.headers.get('X-OTP','') if self.path=='/api/state' else '',
                                                     isinstance(self.server,socketserver.ThreadingUnixStreamServer))
             if not ok:
+                # A local HTTP client may still be sending the POST body. Drain only bounded
+                # requests from the root-only Unix socket so a 401 survives a concurrent write.
+                if post and isinstance(self.server,socketserver.ThreadingUnixStreamServer):
+                    length=int(self.headers.get('Content-Length','0'))
+                    if 0<length<=131072:
+                        self.rfile.read(length)
                 return self.reply(401,{'error':'管理密钥或动态码无效，或登录已过期'})
             if post and self.path=='/api/logout':
                 with LOCK:

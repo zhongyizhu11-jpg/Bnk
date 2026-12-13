@@ -121,7 +121,12 @@ def build(data,lines,prev=None):
     g.require(final in allowed and (not game or game in paths),'未授权的出口')
     remote=prev.get('remote','') if prev else ''
     custom=route_list(data['rules']+'\n'+remote,allowed)
+    allow=data.get('allow','').strip()
     rules=[]
+    if allow:
+        ranges=[str(ipaddress.ip_network(entry.strip())) for entry in allow.split(',')]
+        g.require(len(ranges)<=32,'来源过多')
+        rules.append(dict(source_ip_cidr=ranges,invert=True,action='reject',method='drop'))
     if game or any(needs_sniff(r) for r in custom):
         rules.append(dict(action='sniff',timeout='300ms'))
     rules.extend(custom)
@@ -130,7 +135,7 @@ def build(data,lines,prev=None):
     api=dict(external_controller=f'127.0.0.1:{control}',secret=secrets.token_urlsafe(32))
     cfg=dict(log=dict(disabled=True),inbounds=[incoming],outbounds=outs,
              route=dict(rules=rules,final=final),experimental=dict(clash_api=api))
-    return dict(uid=uid,node=node,remote=remote,mode=mode,config=cfg,control=control,paths=paths,game=game,
+    return dict(uid=uid,node=node,allow=allow,remote=remote,mode=mode,config=cfg,control=control,paths=paths,game=game,
                 rules=data['rules'],expires=g.number(data.get('expires',0),0,4102444800),
                 quota=g.number(data.get('quota',0),0,10**7),epoch=prev['epoch'] if prev else secrets.token_hex(8))
 
@@ -180,19 +185,42 @@ def document(user,fmt):
     return sub.render([node],fmt,{}, {node['name']:user['config']})
 
 
-def sample(user,base):
+def control(user,method,path):
     api=user['config']['experimental']['clash_api']
-    def read(endpoint):
-        c=http.client.HTTPConnection('127.0.0.1',user['control'],timeout=2)
-        try:
-            c.request('GET',endpoint,headers={'Authorization':'Bearer '+api['secret']})
-            res=c.getresponse()
-            g.require(res.status==200,'统计不可用')
-            return json.loads(res.read(8388608))
-        finally:
-            c.close()
-    data=read('/connections')
-    proxies=read('/proxies')['proxies']
+    conn=http.client.HTTPConnection('127.0.0.1',user['control'],timeout=3)
+    try:
+        conn.request(method,path,headers={'Authorization':'Bearer '+api['secret']})
+        response=conn.getresponse()
+        g.require(response.status in (200,204),'控制接口不可用')
+        if method=='GET':
+            return json.loads(response.read(8388608))
+    finally:
+        conn.close()
+
+
+def sessions(user):
+    # Active samples are returned only to the authenticated administrator, never persisted.
+    records=control(user,'GET','/connections').get('connections') or []
+    rows=[]
+    for item in records[:512]:
+        m=item['metadata']
+        rows.append(dict(id=item['id'],network=m['network'],host=m.get('host',''),
+                         src=m.get('sourceIP') or '',sport=m.get('sourcePort',''),
+                         dst=m.get('destinationIP') or '',port=m.get('destinationPort',''),
+                         up=item['upload'],down=item['download'],start=item['start'],
+                         chain=item.get('chains') or [],rule=item.get('rule','')[:300]))
+    return dict(total=len(records),rows=rows)
+
+
+def close_sessions(user,identifier):
+    g.require(identifier=='all' or re.fullmatch(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}',identifier),
+              '无效的连接标识')
+    control(user,'DELETE','/connections'+('' if identifier=='all' else '/'+identifier))
+
+
+def sample(user,base):
+    data=control(user,'GET','/connections')
+    proxies=control(user,'GET','/proxies')['proxies']
     return dict(up=data['uploadTotal'],down=data['downloadTotal'],
                 used=base+data['uploadTotal']+data['downloadTotal'],connections=len(data.get('connections') or []),
                 selected=proxies.get('AUTO',{}).get('now',''),time=int(time.time()))

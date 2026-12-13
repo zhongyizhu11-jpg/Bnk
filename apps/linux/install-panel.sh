@@ -18,7 +18,8 @@ install -m 700 ops.py /usr/local/lib/iwan-gateway/ops.py
 install -m 700 login.py /usr/local/lib/iwan-gateway/login.py
 install -d -m 755 /usr/local/sbin
 if [[ ! -e /usr/local/sbin/iwan-login ]]; then ln -s /usr/local/lib/iwan-gateway/login.py /usr/local/sbin/iwan-login; fi
-install -m 644 iwan-maintenance.service iwan-maintenance.timer iwan-user@.service iwan-panel.service /etc/systemd/system/
+install -m 644 iwan-maintenance.service iwan-maintenance.timer iwan-alerts.service iwan-alerts.timer iwan-user@.service iwan-panel.service /etc/systemd/system/
 ln -sfn /usr/local/lib/iwan-gateway/ops.py /usr/local/sbin/iwan-ops
+if command -v systemd-analyze > /dev/null; then systemd-analyze verify /etc/systemd/system/iwan-alerts.{service,timer}; fi
 systemctl daemon-reload
 echo "已安装。执行 systemctl start iwan-panel 启动本机管理端。"

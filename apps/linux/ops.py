@@ -210,9 +210,95 @@ def https():
     print('已启动证书申请。确认 TLS 签发成功后再使用 https://'+domain)
 
 
+def mtu_search(ceiling,probe):
+    # ICMP filtering and congestion can cause false negatives. Never rewrite the peer MTU.
+    low=1280
+    if not probe(low):
+        return None
+    while low<ceiling:
+        mid=(low+ceiling+1)//2
+        if probe(mid):
+            low=mid
+        else:
+            ceiling=mid-1
+    return low
+
+
+def diagnose():
+    import ipaddress
+    name=input('选择一条已就绪专线，如 iwan0：').strip()
+    line=next((x for x in login.state() if x['name']==name and x['ready']),None)
+    g.require(line and re.fullmatch('iwan[0-9]{1,4}',name) and g.ready(name),'接口未就绪')
+    g.require(shutil.which('ping'),'请先安装 iputils-ping')
+    addr=ipaddress.ip_address(input('请输入自己有权测试且响应 ICMP 的对端 IP：').strip())
+    g.require(addr.is_global and not addr.is_multicast,'需要公网地址')
+    base=['ping','-'+str(addr.version),'-n','-I',name,'-M','do','-W','1']
+    def probe(size):
+        header=28 if addr.version==4 else 48
+        return subprocess.run(base+['-s',str(size-header),'-c','2',str(addr)],timeout=6,
+                              stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0
+    subprocess.run(base+['-c','5',str(addr)],timeout=10)
+    result=mtu_search(g.number(line['mtu'],1280,1500),probe)
+    print(f'本次可达 IP 包大小上限估计为 {result} 字节。未修改 MTU。' if result else '未取得有效样本，可能存在 ICMP 过滤。')
+
+
+ALERTS=Path('/etc/iwan-alerts.json')
+LAST=Path('/var/lib/iwan-alerts/last.json')
+
+
+def configure_alerts():
+    token=getpass.getpass('可选 Telegram Bot Token。通知仅含异常计数。留空停止通知：').strip()
+    if not token:
+        subprocess.run(['systemctl','disable','--now','iwan-alerts.timer'],check=True)
+        subprocess.run(['systemctl','stop','iwan-alerts.service'],check=True)
+        ALERTS.unlink(missing_ok=True)
+        LAST.unlink(missing_ok=True)
+        return
+    chat=input('接收通知的 Chat ID：').strip()
+    g.require(re.fullmatch(r'[0-9]{5,16}:[a-zA-Z0-9_-]{24,96}',token)
+              and re.fullmatch('-?[0-9]{1,20}',chat),'通知参数错误')
+    write(ALERTS,json.dumps(dict(token=token,chat=chat)))
+    LAST.unlink(missing_ok=True)
+    subprocess.run(['systemctl','enable','--now','iwan-alerts.timer'],check=True)
+
+
+def alert_counts(state):
+    faults=sum(1 for x in state['lines'] if 'failed' in (x['tunnel'],x['proxy'])
+               or ('active' in (x['tunnel'],x['proxy']) and
+                   (not x['ready'] or x['proxy']!='active' or x['tunnel']!='active')))
+    failed=sum(x['service']=='failed' for x in state['users'])
+    invalid=sum(not x['valid'] for x in state['users'])
+    return [faults,failed,invalid]
+
+
+def check_alerts():
+    if not ALERTS.exists():
+        return
+    settings=json.loads(read_private(ALERTS))
+    try:
+        counts=alert_counts(login.request('/api/state',{}))
+        message='网关状态 · 异常线路 %s · 异常用户服务 %s · 已到期或超额 %s'%tuple(counts)
+    except (ValueError,OSError,http.client.HTTPException):
+        counts=[-1]
+        message='网关管理服务暂不可用'
+    if LAST.exists() and json.loads(read_private(LAST))==counts:
+        return
+    conn=http.client.HTTPSConnection('api.telegram.org',timeout=10)
+    try:
+        body=json.dumps(dict(chat_id=settings['chat'],text=message))
+        conn.request('POST','/bot'+settings['token']+'/sendMessage',body,{'Content-Type':'application/json'})
+        resp=conn.getresponse()
+        g.require(resp.status==200 and json.loads(resp.read(65536))['ok'] is True,'通知失败')
+    finally:
+        conn.close()
+    write(LAST,json.dumps(counts))
+
+
 def uninstall():
     g.require(input('将停止网关并移除网关程序，保留凭据、备份及第三方服务。输入 REMOVE 继续：')=='REMOVE','已取消')
     system=['systemctl']
+    subprocess.run(system+['disable','--now','iwan-alerts.timer'],check=True)
+    subprocess.run(system+['stop','iwan-alerts.service'],check=True)
     subprocess.run(system+['disable','--now','iwan-maintenance.timer'],check=True)
     subprocess.run(system+['stop','iwan-maintenance.service'],check=True)
     subprocess.run(system+['disable','--now','iwan-panel.service'],check=True)
@@ -223,7 +309,7 @@ def uninstall():
             g.require(re.fullmatch('[a-z][a-z0-9_]{0,23}',ident),'名称错误')
             subprocess.run(system+['disable','--now','iwan-'+prefix+'@'+ident+'.service'],check=True)
     for name in ('tunnel@.service','proxy@.service','user@.service','panel.service',
-                 'maintenance.timer','maintenance.service'):
+                 'maintenance.timer','maintenance.service','alerts.service','alerts.timer'):
         (Path('/etc/systemd/system')/('iwan-'+name)).unlink(missing_ok=True)
     for name in ('login','ops'):
         link=Path('/usr/local/sbin/iwan-'+name)
@@ -238,9 +324,15 @@ def uninstall():
 def main():
     os.umask(0o077)
     g.require(os.geteuid()==0,'仅限管理员')
-    action=sys.argv[1] if len(sys.argv)>1 else input('login 登录 / status 状态 / source 配订阅 / rules 远程规则 / sync 更新 / backup 备份 / restore 恢复 / otp 二次验证 / timer 开启定时 / off 关闭定时 / https 配置证书 / uninstall 停用卸载\n选择：').strip()
+    action=sys.argv[1] if len(sys.argv)>1 else input('login 登录 / status 状态 / diagnose 单线 MTU / alerts 通知 / source 配订阅 / rules 远程规则 / sync 更新 / backup 备份 / restore 恢复 / otp 二次验证 / timer 开启定时 / off 关闭定时 / https 配置证书 / uninstall 停用卸载\n选择：').strip()
     if action=='login':
         login.run()
+    elif action=='diagnose':
+        diagnose()
+    elif action=='alerts':
+        configure_alerts()
+    elif action=='check-alerts':
+        check_alerts()
     elif action=='https':
         https()
     elif action=='uninstall':

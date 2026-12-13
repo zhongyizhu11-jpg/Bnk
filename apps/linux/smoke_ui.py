@@ -53,8 +53,10 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
             assert page.evaluate('document.querySelector(".record").scrollWidth<=document.querySelector(".record").clientWidth+1'), (w,label)
     resize(390);click('编辑分流');shot('split')
     page.select_option('#options [name=github]','exit')
+    page.fill('#ruleValue','example.org');page.select_option('#ruleExit','REJECT');page.click('#addRule')
     page.click('#options .primary')
     page.get_by_text('GitHub',exact=True).wait_for()
+    page.get_by_text('自定义规则 · 1 条',exact=False).wait_for()
     page.fill('#lineSearch','iwan1')
     assert page.locator('.record:visible').count()==1
     click('管理 iwan1');click('落地池');click('共享落地池')
@@ -92,7 +94,7 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
     page.click('#customerForm .primary')
     page.wait_for_selector('#customer',state='hidden')
     page.click('#exportTab')
-    assert page.locator('#fmt option').count()==11
+    assert page.locator('#fmt option').count()==12
     page.select_option('#fmt','mihomorules')
     with page.expect_download() as download:page.click('#download')
     path=Path(tmp)/'mihomo.yaml'

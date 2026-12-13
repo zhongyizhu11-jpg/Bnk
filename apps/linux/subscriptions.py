@@ -13,6 +13,7 @@ FORMATS = {
     'mihomorules': ('Mihomo · 业务分流','Mihomo-Rules.yaml','国内默认直连，游戏默认固定第一主节点。请检查客户端 GeoIP 库。'),
     'provider': ('Clash 代理集', 'proxies.yaml', '仅节点，用于 proxy-providers'),
     'singbox': ('sing-box', 'sing-box.json', 'TUN、加密 DNS 与出口选择'),
+    'singfake': ('sing-box · Fake-IP','sing-fake.json','适用 1.12 系列，自动路由与 DNS 接管。请勿与其他占用虚拟地址池的 VPN 并用。'),
     'outbounds': ('sing-box 出站', 'outbounds.json', '用于合并到已有配置'),
     'base64': ('Shadowrocket / 通用订阅', 'nodes.txt', 'Base64 编码的 SS 链接列表'),
     'links': ('通用 SS 链接', 'links.txt', '每行一条 SIP002 链接'),
@@ -41,17 +42,24 @@ def render(nodes, fmt, profiles=None, configs=None):
         return gateway.stash(nodes)
     if fmt=='provider':
         return 'proxies: '+json.dumps(nodes)+'\n'
-    if fmt in ('singbox','outbounds'):
+    if fmt in ('singbox','singfake','outbounds'):
         outs=[dict(type='shadowsocks',tag=n['name'],server=n['server'],server_port=n['port'],
                    method=n['cipher'],password=n['password']) for n in nodes]
         config={'outbounds':outs}
-        if fmt=='singbox':
+        if fmt in ('singbox','singfake'):
             outs.insert(0,dict(type='selector',tag='gateway',outbounds=names,default=names[0],
                                interrupt_exist_connections=False))
             config['inbounds']=[dict(type='tun',address=['172.19.0.1/30','fdfe:dcba:9876::1/126'],auto_route=True)]
             config['dns']=dict(servers=[dict(type='https',tag='secure',server='1.1.1.1',
                                   tls=dict(server_name='cloudflare-dns.com'),detour='gateway')],final='secure')
             config['route']=dict(rules=[dict(port=53,action='hijack-dns')],final='gateway')
+            if fmt=='singfake':
+                config['dns']['servers'].append(dict(type='fakeip',tag='virtual',
+                    inet4_range='198.18.0.0/15',inet6_range='2001:2::/48'))
+                config['dns']['rules']=[dict(query_type=['A','AAAA'],action='route',server='virtual')]
+                config['route']['rules'].insert(0,dict(action='sniff',timeout='300ms'))
+                config['route']['rules'].append(dict(protocol='dns',action='hijack-dns'))
+                config['experimental']=dict(cache_file=dict(enabled=True,store_fakeip=True))
         return json.dumps(config,indent=2)+'\n'
     if fmt=='surge':
         proxies=[f"{n['name']} = ss, {n['server']}, {n['port']}, encrypt-method={n['cipher']}, password={n['password']}, udp-relay=true" for n in nodes]

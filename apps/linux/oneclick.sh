@@ -14,10 +14,10 @@ if [[ $mode == --upgrade ]]; then
   app=/usr/local/lib/iwan-gateway
   [[ $EUID == 0 && -f "$app/login.py" && -f /etc/iwan-gateway/admin.key ]] || fail "需要已安装的 Beta 网关和 root 权限"
   systemctl is-active --quiet iwan-panel || fail "请先确认原面板已启动"
-  if ! /usr/bin/python3 -I -c 'import yaml,cryptography' 2>/dev/null || ! command -v qrencode >/dev/null; then
+  if ! /usr/bin/python3 -I -c 'import yaml,cryptography' 2>/dev/null || ! command -v qrencode >/dev/null || ! command -v ping >/dev/null; then
     umask 022
     apt-get update
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3-yaml python3-cryptography qrencode
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3-yaml python3-cryptography qrencode iputils-ping
     umask 077
   fi
   backup=$(mktemp -d)
@@ -54,7 +54,7 @@ if [[ $mode != --check ]]; then
   export DEBIAN_FRONTEND=noninteractive
   umask 022
   apt-get update
-  apt-get install -y --no-install-recommends diffutils python3 python3-yaml python3-cryptography qrencode iproute2 ca-certificates curl tar gzip
+  apt-get install -y --no-install-recommends diffutils python3 python3-yaml python3-cryptography qrencode iputils-ping iproute2 ca-certificates curl tar gzip
   umask 077
   python3 -I -c 'import sys;sys.exit(sys.version_info < (3,10))' || fail "需要 Python 3.10+"
 fi

@@ -123,13 +123,14 @@ input[type=checkbox]{width:17px;height:17px;min-height:0;accent-color:var(--viol
 dialog{color:inherit;width:min(620px,94vw);max-height:90dvh;overscroll-behavior:contain;border:0;padding:0;box-shadow:0 22px 55px #10193630}
 dialog::backdrop{background:#12193273;backdrop-filter:blur(3px)}
 body:has(dialog[open]){overflow:hidden}
+#sessions{padding:22px}#flows .grow{min-width:0}#flows .item{flex-wrap:nowrap}#flows small{overflow-wrap:anywhere}
 dialog form,#distribution{padding:0 25px 23px}
 #distribution{padding-top:22px}
 #distribution label{margin-top:14px}
 dialog form>.flex:first-child{background:white;position:sticky;top:0;z-index:1;padding:18px 0 14px;margin-bottom:14px;border-bottom:1px solid var(--line)}
 dialog h2{font-size:18px}
 dialog form>button.primary{position:sticky;bottom:0;width:100%;min-height:45px;box-shadow:0 8px 0 9px white,0 -6px 12px #fff;margin-top:9px}
-dialog p,dialog small{font-size:13px;color:var(--dim)}
+details{padding-top:12px}summary{cursor:pointer;color:var(--violet)}dialog p,dialog small{font-size:13px;color:var(--dim)}
 dialog label,dialog input,dialog select,dialog textarea{scroll-margin:86px}dialog form{padding-bottom:28px}dialog form>button.primary{bottom:10px}dialog input[type=datetime-local]{appearance:none}
 dialog .sub{grid-column:1/-1;font-size:14px;color:var(--violet);margin-top:6px}
 .notice{background:#fff3db;color:#8a5213;padding:12px;border-radius:8px;margin:12px 0}
@@ -220,9 +221,15 @@ dialog form,#distribution{padding:0 18px calc(19px + env(safe-area-inset-bottom)
 <div id="guide" hidden class="card"><h3>手机策略组</h3><p>游戏默认固定首条主线路，国内网络默认直连，其他业务跟随出口。固定端口只走对应落地。</p></div>
 <div class="card"><h3>密钥安全</h3><p>文件和链接含访问凭据。重置后旧链接失效，已下载的节点仍需单独换密钥。</p><button id="rotate" class="red">重置所有订阅链接</button></div>
 </div></div></section></div></div></main>
+<dialog id="sessions">
+<div class="flex"><h2 id="sessionTitle"></h2><button class="push" onclick="$('sessions').close()">关闭</button></div>
+<p>每 4 秒读取个人入口的活动连接。只展示该入口可见的选线信息，后续落地由各线路决定。</p>
+<div class="toolbar"><label class="search" data-icon="search"><input type="search" id="flowSearch" aria-label="搜索连接" placeholder="地址、端口、规则或线路"></label><select id="flowNetwork" aria-label="筛选协议"><option value="">全部协议</option><option value="tcp">TCP</option><option value="udp">UDP</option></select></div>
+<div class="flex"><label class="flex"><input type="checkbox" id="flowPrivate" checked>隐藏地址与规则</label><button class="push red" id="closeFlows">全部断开</button></div>
+<p id="flowCount" class="muted"></p><div id="flows"></div></dialog>
 <dialog id="batch"><form id="importer"><div class="flex"><h2 id="batchTitle"></h2><button class="push" type="button" onclick="$('batch').close()">关闭</button></div>
 <label>节点链接、Base64、Clash YAML 或 sing-box JSON<textarea name="text" rows="7" spellcheck="false" autocomplete="off" placeholder="每行一个节点，限 64 KiB"></textarea></label>
-<p class="muted">仅支持公网 IP。可导入 SS/2022、VMess、VLESS、Trojan、AnyTLS、Hysteria2、TUIC 和 SOCKS5 的部分配置。SOCKS5 本身不加密。首个节点将成为空线路的默认落地。</p>
+<p class="muted">仅支持公网 IP。可导入 SS/2022、VMess、VLESS（含 REALITY 链接）、Trojan、AnyTLS、Hysteria2、TUIC 和 SOCKS5 的部分配置。SOCKS5 本身不加密。首个节点将成为空线路的默认落地。</p>
 <label>或复制其他线路的落地（一次性副本）<select id="sourceLine" name="source"></select></label>
 <p class="notice" id="batchError" hidden></p><button class="primary">校验并导入</button></form></dialog>
 <dialog id="customer"><form id="customerForm"><div class="flex"><h2>入口与权限</h2><button class="push" type="button" onclick="$('customer').close()">关闭</button></div>
@@ -234,6 +241,8 @@ dialog form,#distribution{padding:0 18px calc(19px + env(safe-area-inset-bottom)
 <label>独立 SS 端口<input name="port" type="number" min="1024" max="65535" required></label>
 <label>本机统计端口<input name="control" type="number" min="1024" max="65535" required></label>
 <label>累计流量上限（MiB，0 不限）<input name="quota" type="number" min="0" max="10000000" required></label></div>
+<label>允许的来源 IP 或 CIDR（可选）<input name="allow" placeholder="多个网段用英文逗号分隔"></label>
+<small>留空不限制来源。地址限制依赖网关看到的来源，同一 NAT 下的设备可能共用 IP。</small>
 <p>授权线路</p><div id="choices" class="flex"></div><p class="muted">第一条勾选线路决定入口地址，请先在防火墙限制 SS 端口来源。统计端口只监听回环。</p>
 <div class="grid"><label>默认调度<select name="final"></select></label><label>游戏域名固定线路<select name="game"></select></label></div>
 <label>自定义规则（依次匹配本地规则、远程规则、游戏域名、默认调度）<textarea rows="5" name="rules" placeholder="DOMAIN-SUFFIX,example.org,iwan0&#10;DST-PORT,443,AUTO&#10;NETWORK,udp,REJECT"></textarea></label>
@@ -264,7 +273,14 @@ dialog form,#distribution{padding:0 18px calc(19px + env(safe-area-inset-bottom)
 <p class="notice" id="formError" hidden></p><button class="primary">校验并保存</button></form></dialog>
 <dialog id="settings"><form id="options" autocomplete="off">
 <div class="flex"><h2 id="heading"></h2><button class="push" type="button" id="cancel">关闭</button></div>
-<fieldset id="splitFields" class="grid"></fieldset>
+<fieldset id="splitFields" class="grid"><h3 class="sub">预设业务</h3></fieldset>
+<fieldset id="customFields">
+<h3>自定义规则</h3>
+<p>从上到下匹配，优先于预设业务。选择出口并填写条件，点击添加后保存。可直接在下方编辑、删除或调整顺序。</p>
+<div class="grid"><label>匹配类型<select id="ruleKind"></select></label><label>匹配内容<input id="ruleValue" placeholder="example.org"></label>
+<label>路由目标<select id="ruleExit"></select></label><button type="button" style="align-self:end" id="addRule">添加规则</button></div>
+<label>规则文本<textarea rows="4" spellcheck="false" name="custom" placeholder="DOMAIN-SUFFIX,example.org,via-iwan"></textarea></label>
+<small id="ruleLegend" style="overflow-wrap:anywhere"></small></fieldset>
 <fieldset id="labelsFields" class="grid">
 <label>专线名称<input name="label" maxlength="32" placeholder="默认显示专线和接口名"></label>
 <label>落地名称<input name="landing" maxlength="32" placeholder="默认显示落地"></label>
@@ -288,13 +304,19 @@ dialog form,#distribution{padding:0 18px calc(19px + env(safe-area-inset-bottom)
 <fieldset id="pinFields"><label>独立 SS 端口（留空关闭）<input name="pin_port" type="number" min="1024" max="65535"></label></fieldset>
 <fieldset id="poolFields"><label>附加落地名称<input name="title" maxlength="32" required></label></fieldset>
 <fieldset id="exitFields">
-<label>出口模式<select name="kind" id="kind"><option value="direct">由派网选路（移除本机落地）</option><option value="shadowsocks">Shadowsocks</option><option value="trojan">Trojan + TLS</option><option value="vless">VLESS + TLS</option></select></label>
+<label>出口模式<select name="kind" id="kind"><option value="direct">由派网选路（移除本机落地）</option><option value="shadowsocks">Shadowsocks</option><option value="wireguard">WireGuard</option><option value="trojan">Trojan + TLS</option><option value="vless">VLESS + TLS</option></select></label>
 <fieldset id="hop" class="grid">
 <label>落地公网 IP<input name="host" required></label>
 <label>端口<input name="exit_port" type="number" min="1" max="65535" required></label>
-<label>密码或 UUID<input name="secret" type="password" autocomplete="new-password" required></label>
+<label><span id="credentialTitle">密码或 UUID</span><input name="secret" type="password" autocomplete="new-password" required></label>
 <label>加密方式<select name="method"><option>aes-256-gcm</option><option>aes-128-gcm</option><option>chacha20-ietf-poly1305</option></select></label>
 <label>证书域名<input name="sni" required></label>
+</fieldset>
+<fieldset id="wireFields" class="grid"><small style="grid-column:1/-1">每条 WireGuard 落地使用独立私钥。含 WireGuard 的落地池无法共享。</small>
+<label>对端公钥<input name="peer_key" required></label>
+<label>隧道地址（CIDR）<input name="addresses" required placeholder="10.0.0.2/32,fd00::2/128"></label>
+<label>预共享密钥（可选）<input type="password" name="psk" autocomplete="new-password"></label>
+<label>WireGuard MTU<input type="number" name="wg_mtu" value="1280" min="1280" max="1420" required></label>
 </fieldset></fieldset>
 <p id="instructions" class="muted"></p><p class="notice" id="optionsError" hidden></p>
 <button class="primary">保存配置</button></form></dialog>
@@ -345,19 +367,21 @@ $('config').onsubmit=async e=>{
 }
 $('add').onclick=()=>showForm()
 const units={active:'运行',inactive:'停止',failed:'失败',unknown:'未知',activating:'启动中',deactivating:'停止中'}
-const exits={vmess:'VMess + TLS',anytls:'AnyTLS',direct:'由派网选路',shadowsocks:'Shadowsocks',trojan:'Trojan + TLS',vless:'VLESS + TLS',socks:'SOCKS5',hysteria2:'Hysteria2',tuic:'TUIC'}
+const exits={wireguard:'WireGuard',vmess:'VMess + TLS',anytls:'AnyTLS',direct:'由派网选路',shadowsocks:'Shadowsocks',trojan:'Trojan + TLS',vless:'VLESS + TLS',socks:'SOCKS5',hysteria2:'Hysteria2',tuic:'TUIC'}
 function toggle(field,off){field.hidden=off;field.disabled=off}
 $('kind').onchange=()=>{
  const kind=$('kind').value
  toggle($('hop'),kind==='direct')
+ toggle($('wireFields'),kind!=='wireguard')
+ $('credentialTitle').textContent=kind==='wireguard'?'本地私钥':'密码或 UUID'
  for(const k of ['sni','method']){
  const input=$('options').elements.namedItem(k)
- input.parentElement.hidden=input.disabled=k==='sni'?kind==='shadowsocks':kind!=='shadowsocks'
+ input.parentElement.hidden=input.disabled=k==='sni'?['wireguard','shadowsocks'].includes(kind):kind!=='shadowsocks'
  }
 }
 $('cancel').onclick=()=>$('settings').close()
 $('settings').onclose=()=>$('options').reset()
-const services={youtube:'YouTube',netflix:'Netflix',telegram:'Telegram',github:'GitHub',game:'游戏域名',media:'流媒体域名',ai:'AI 服务域名',udp:'其余 UDP'}
+const services={youtube:'YouTube',netflix:'Netflix',telegram:'Telegram',github:'GitHub',tiktok:'TikTok',apple:'Apple',google:'Google',microsoft:'Microsoft',wechat:'微信与 QQ',game:'游戏域名',media:'流媒体域名',ai:'AI 服务域名',udp:'其余 UDP'}
 for(const [key,title] of Object.entries(services)){
  const label=document.createElement('label'),select=document.createElement('select')
  label.textContent=title;select.name=key
@@ -376,17 +400,34 @@ function options(line,op,item){
  const titles={dns:'加密 DNS',follow:line.follow?'解除共享':'共享落地池',pool:item?'更换附加落地':'添加落地',pin:'固定落地 · '+(item?.title||''),split:'VPS 分流',account:'更换专线账号',egress:'设置落地',labels:'订阅名称',dedicated:'增加专线直出'}
  $('heading').textContent=titles[op]+' · '+line.name
  for(const k of ['account','labels','dedicated','split','pin','pool','dns','follow'])toggle($(k+'Fields'),op!==k)
+ $('splitFields').hidden=op!=='split'||!line.pool.length
  for(const key of Object.keys(services)){
  const sel=form.elements.namedItem(key)
  sel.replaceChildren(...targets(line).map(([value,text])=>new Option(text,value)))
  sel.value=line.policy[key]||''
  }
+ toggle($('customFields'),op!=='split')
  const f=form.elements,r=line.resolver
+ if(op==='split'){
+ const destinations=targets(line).filter(([key])=>key&&key!=='best')
+ destinations.push(['REJECT','拒绝'],['REJECT-DROP','丢弃'])
+ f.custom.value=line.custom||''
+ $('ruleLegend').textContent=destinations.map(([key,text])=>text+' = '+key).join('，')
+ $('ruleExit').replaceChildren(...destinations.map(([key,text])=>new Option(text,key)))
+ $('ruleKind').replaceChildren(...'DOMAIN-SUFFIX DOMAIN DOMAIN-KEYWORD DOMAIN-REGEX IP-CIDR IP-CIDR6 SRC-IP-CIDR SRC-PORT DST-PORT PORT-RANGE SRC-PORT-RANGE NETWORK PROTOCOL AND OR NOT'.split(' ').map(k=>new Option(k,k)))
+ $('addRule').onclick=()=>{
+ const value=$('ruleValue').value.trim()
+ if(!value)return $('ruleValue').focus()
+ f.custom.value=[f.custom.value.trim(),[$('ruleKind').value,value,$('ruleExit').value].join(',')].filter(Boolean).join('\n')
+ $('ruleValue').value='';f.custom.scrollTop=f.custom.scrollHeight
+ }
+ }
+
  f.dnsIP.value=r.server;f.dnsHost.value=r.sni;f.dnsType.value=r.type;f.dnsPort.value=r.port
  f.dnsCache.value=r.cache?'yes':'no';f.dnsPath.value=r.path
  f.dnsPath.parentElement.hidden=f.dnsPath.disabled=r.type!=='https'
  f.dnsType.onchange=()=>{const https=f.dnsType.value==='https';f.dnsPort.value=https?443:853;f.dnsPath.parentElement.hidden=f.dnsPath.disabled=!https}
- const origins=state.lines.filter(x=>x.name!==line.name&&!x.follow&&x.pool.length)
+ const origins=state.lines.filter(x=>x.name!==line.name&&!x.follow&&x.pool.length&&!x.pool.some(y=>y.kind==='wireguard'))
  f.origin.replaceChildren(...(line.follow?[new Option('解除并保留当前副本','detach')]:origins.map(x=>new Option(x.name+' · '+x.pool.length+' 个落地',x.name))))
  toggle($('exitFields'),!['egress','pool'].includes(op))
  form.elements.namedItem('pin_port').value=item?.port||''
@@ -395,13 +436,13 @@ function options(line,op,item){
  for(const k of ['label','landing','extra_port'])form.elements.namedItem(k).value=line[k]||''
  form.elements.namedItem('landing').disabled=line.egress==='direct'||!!line.follow
  const protocol=op==='pool'?(item?.kind||'shadowsocks'):line.egress
- $('kind').value=op==='egress'&&!line.pool.length?'shadowsocks':['direct','trojan','shadowsocks','vless'].includes(protocol)?protocol:'shadowsocks';$('kind').onchange()
+ $('kind').value=op==='egress'&&!line.pool.length?'shadowsocks':['direct','trojan','wireguard','shadowsocks','vless'].includes(protocol)?protocol:'shadowsocks';$('kind').onchange()
  $('instructions').textContent={
  dns:'只处理本线路网关的域名解析。请填写同一服务商提供的 IP、协议、端口和证书域名。手机本地 DNS 需另行配置。',
  follow:line.follow?'解除后保留当前落地及端口，不再跟随来源更新。':'落地和名称跟随来源更新，DNS、分流和监听端口独立。手动改动来源前请停止所有成员。订阅自动更新可能重启成员代理。',
  pool:'使用当前专线连接此落地。保存后在 VPS 分流中指定业务，或设置固定端口。更换时请重新填写连接参数。',
  pin:'此端口仅走指定落地，跳过主端口分流。请限制防火墙来源并更新业务分流订阅。留空将关闭此端口。',
- split:'主端口按单项域名、业务分类、其余 UDP 顺序匹配，未命中走默认落地。优选会经所有落地测试 www.gstatic.com。选直出仍经派网。',
+ split:'主端口先匹配自定义规则，再按单项域名、业务分类、其余 UDP 顺序匹配，未命中走默认落地。优选会经所有落地测试 www.gstatic.com。选直出仍经派网。',
  account:'沿用已有入口和路径。保存后需启动线路验证账号，不会从后台拉取新线路。',
  egress:'切回派网选路会移除固定端口、附加直出端口和 VPS 分流。更换落地后请重新设置落地名称。',
  labels:'业务分流订阅使用此名称。支持中文、英文、数字、空格和 _ . - 。更名后请更新订阅并检查策略选择。',
@@ -412,6 +453,7 @@ function options(line,op,item){
  e.preventDefault()
  const values=Object.fromEntries(new FormData(form))
  const payload=op==='split'?{policy:Object.fromEntries(Object.entries(values).filter(([k,v])=>k in services&&v))}:values
+ if(op==='split')payload.custom=f.custom.value
  if(op==='dns')payload.resolver={type:f.dnsType.value,port:f.dnsPort.value,server:f.dnsIP.value,sni:f.dnsHost.value,path:f.dnsPath.value,cache:f.dnsCache.value==='yes'}
  if(op==='follow')payload.source=line.follow?'':f.origin.value
  if(item)payload.target=item.tag
@@ -429,7 +471,7 @@ function bytes(v){
 function batch(line){
  const f=$('importer');f.reset()
  $('batchTitle').textContent='批量导入 · '+line.name
- $('sourceLine').replaceChildren(new Option('使用上方内容',''),...state.lines.filter(x=>x.name!==line.name&&x.pool.length).map(x=>new Option(x.name,x.name)))
+ $('sourceLine').replaceChildren(new Option('使用上方内容',''),...state.lines.filter(x=>x.name!==line.name&&x.pool.length&&!x.pool.some(y=>y.kind==='wireguard')).map(x=>new Option(x.name,x.name)))
  $('batchError').hidden=true
  f.onsubmit=async e=>{
  e.preventDefault()
@@ -448,7 +490,7 @@ function editor(user){
  f.reset()
  $('userError').hidden=true
  fields.uid.readOnly=!!user
- for(const k of ['uid','port','control','quota','rules'])fields[k].value=user?user[k]:({quota:0}[k]??'')
+ for(const k of ['uid','port','control','quota','rules','allow'])fields[k].value=user?user[k]:({quota:0}[k]??'')
  if(user?.expires){const dt=new Date(user.expires*1000);fields.expiry.value=new Date(dt-dt.getTimezoneOffset()*60000).toISOString().slice(0,16)}
  const selected=()=>[...$('choices').querySelectorAll(':checked')].map(x=>x.value)
  function adjust(){
@@ -557,6 +599,51 @@ function record(parent,key,title,badge,style,subtitle,stats,action,expanded,expa
 }
 let activeLine,activeUser,linePage='概览'
 const matches=(id,values)=>values.join(' ').toLowerCase().includes($(id).value.trim().toLowerCase())
+function connections(user){
+ const modal=$('sessions'),uid=user.uid,box=$('flows')
+ $('sessionTitle').textContent=uid+' · 实时连接'
+ $('flowSearch').value='';$('flowNetwork').value=''
+ $('flowPrivate').checked=true
+ let data,loading=false
+ const draw=()=>{
+ box.replaceChildren()
+ if(!data)return
+ const records=data.rows.filter(r=>(!$('flowNetwork').value||r.network===$('flowNetwork').value)&&matches('flowSearch',[r.host,r.src,r.dst,r.port,r.rule,...r.chain]))
+ $('flowCount').textContent='当前 '+data.total+' 条 · 匹配 '+records.length+' 条'+(data.total>512?' · 仅加载前 512 条':'')
+ if(!records.length)node(box,'p','muted','没有匹配的活动连接')
+ for(const r of records){
+ const el=node(box,'div','item'),body=node(el,'div','grow')
+ const hide=$('flowPrivate').checked
+ node(body,'b','',r.network.toUpperCase()+' · '+(hide?'已隐藏地址':r.host||r.dst||'未知目标')+' · '+r.port)
+ if(!hide)node(body,'small','',address(r.src,r.sport)+' → '+address(r.dst||r.host,r.port))
+ node(body,'small','',r.chain.join(' → ')+'　↑ '+bytes(r.up)+'　↓ '+bytes(r.down)+'　'+Math.max(0,Math.floor((Date.now()-Date.parse(r.start))/1000))+' 秒')
+ if(!hide)node(body,'small','','命中 '+r.rule)
+ button(el,'断开',()=>close(r.id),'red')
+ }
+ }
+ const update=async()=>{
+ if(loading||!modal.open||modal.onclose!==cleanup||document.hidden)return
+ loading=true
+ try{
+ const result=await api('user-connections',{uid})
+ if(modal.open&&modal.onclose===cleanup){data=result;draw()}
+ }catch(e){
+ if(modal.onclose===cleanup){box.replaceChildren();data=null;$('flowCount').textContent=e.message}
+ }finally{loading=false}
+ }
+ const close=async id=>{
+ if(!confirm(id==='all'?'断开 '+uid+' 的所有连接？':'断开此连接？'))return
+ try{await api('user-close',{uid,id});await update()}catch(e){$('flowCount').textContent=e.message}
+ }
+ $('closeFlows').onclick=()=>close('all')
+ $('flowSearch').oninput=$('flowNetwork').onchange=$('flowPrivate').onchange=draw
+ const interval=setInterval(update,4000)
+ function cleanup(){
+ clearInterval(interval);data=null;box.replaceChildren();$('flowSearch').value='';$('flowCount').textContent=''
+ }
+ modal.onclose=cleanup
+ modal.showModal();update()
+}
 function customers(){
  $('load').textContent=state.host.load
  $('mem').textContent=state.host.memory+'%'
@@ -584,6 +671,7 @@ function customers(){
  const actions=node(detail,'div','actions')
  button(actions,'编辑权限',()=>available?editor(u):tell('请先停用用户'))
  button(actions,'个人订阅',()=>distribute(u),'primary').disabled=!on||!u.valid
+ if(on)button(actions,'实时连接',()=>connections(u))
  if(!on||!u.valid)node(actions,'small','','启用后可获取订阅')
  const sample=s.days?u.totals:{}
  dataGrid(detail,[['授权线路',u.paths.join(' / ')],['默认调度',u.final==='AUTO'?'手动切换组':u.final],['游戏域名',u.game||'跟随默认'],
@@ -634,7 +722,7 @@ function lineDetails(detail,line,stopped){
  node(bar,'small','','共享自 '+follow)
  option(bar,'解除共享','follow')
  }else{
- if(!pool.length&&state.lines.some(x=>x.pool.length&&!x.follow))option(bar,'共享落地池','follow')
+ if(!pool.length&&state.lines.some(x=>x.pool.length&&!x.follow&&!x.pool.some(y=>y.kind==='wireguard')))option(bar,'共享落地池','follow')
  if(pool.length<16){
  button(bar,'批量导入',change(()=>batch(line)))
  option(bar,pool.length?'添加落地':'设置默认落地',pool.length?'pool':'egress',null,'primary')
@@ -661,8 +749,18 @@ function lineDetails(detail,line,stopped){
  const map=new Map(targets(line))
  const bar=node(detail,'div','flex')
  node(bar,'h3','push','主端口 · '+line.listen_port)
- if(pool.length)option(bar,'编辑分流','split',null,'primary')
- else node(detail,'p','muted','请先在落地池设置默认落地。')
+ option(bar,'编辑分流','split',null,'primary')
+ if(!pool.length)node(detail,'p','muted','当前可设置直出或拒绝规则。添加落地后可选择其他出口。')
+ const custom=(line.custom||'').split('\n').filter(x=>x.trim()&&!x.trim().startsWith('#'))
+ if(custom.length){
+ const group=node(detail,'details')
+ node(group,'summary','','自定义规则 · '+custom.length+' 条，优先匹配')
+ for(const raw of custom){
+ const index=raw.lastIndexOf(','),target=raw.slice(index+1).trim()
+ const row=node(group,'div','item')
+ node(row,'span','grow',raw.slice(0,index));node(row,'b','',map.get(target)||target)
+ }
+ }
  for(const [k,label] of Object.entries(services)){
  if(!policy[k])continue
  const row=node(detail,'div','item')
@@ -711,7 +809,7 @@ function lines(){
  const endpoint=address(line.public,line.listen_port)
  const detail=record(rows,name,line.label||name,failed(line)?'服务异常':line.ready?'接口就绪':'未就绪',
  failed(line)?'bad':line.ready?'ok':'',(line.label?name+' · ':'')+endpoint,
- [['落地节点',line.pool.length+' 个'],['业务分流',Object.keys(line.policy).length+' 条']],
+ [['落地节点',line.pool.length+' 个'],['业务分流',(Object.keys(line.policy).length+(line.custom||'').split('\n').filter(x=>x.trim()&&!x.trim().startsWith('#')).length)+' 条']],
  stopped?['启动',()=>lineAction(line,'start','启动'),'start']:['停止',()=>lineAction(line,'stop','停止')],
  activeLine===name,()=>{activeLine=activeLine===name?null:name;linePage='概览';lines();if(activeLine)reveal(rows.querySelector('.detail').parentElement)})
  if(detail)lineDetails(detail,line,stopped)
