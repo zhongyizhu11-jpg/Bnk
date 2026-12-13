@@ -35,7 +35,7 @@ class Loopback(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         # Reserve both transports until ports are assigned.
         sockets=[]
-        for _ in range(4):
+        for _ in range(6):
             tcp=socket.socket()
             udp=socket.socket(type=socket.SOCK_DGRAM)
             self.addCleanup(tcp.close)
@@ -43,7 +43,7 @@ class Loopback(unittest.TestCase):
             tcp.bind((LOCAL,0))
             udp.bind(tcp.getsockname())
             sockets.append((tcp,udp))
-        client,entry,exit_port,target=[pair[0].getsockname()[1] for pair in sockets]
+        client,entry,exit_port,extra,second,target=[pair[0].getsockname()[1] for pair in sockets]
         tcp,udp=sockets.pop()
         tcp.listen()
         for a,b in sockets:
@@ -58,6 +58,7 @@ class Loopback(unittest.TestCase):
         cfg['route']['rules']=[]
         panel.set_exit(cfg,dict(type='shadowsocks',tag='exit',server=LOCAL,server_port=exit_port,
                                method=method,password=key,detour='via-iwan'),[])
+        panel.dedicated(cfg,extra)
         self.start_core(cfg,entry)
         local=dict(type='direct',listen=LOCAL,listen_port=client,override_address=LOCAL,override_port=target)
         upstream=dict(type='shadowsocks',server=LOCAL,server_port=entry,method=method,password=node['password'])
@@ -65,9 +66,17 @@ class Loopback(unittest.TestCase):
         # The client readiness connection is forwarded by the direct inbound.
         tcp.settimeout(3)
         tcp.accept()[0].close()
-        for healthy in (True,False):
-            if not healthy:
+        for step in ('chain','offline','dedicated'):
+            healthy=step!='offline'
+            if step=='offline':
                 gateway.terminate(proc)
+            if step=='dedicated':
+                client=second
+                local['listen_port']=second
+                upstream.update(server_port=extra,password=cfg['inbounds'][1]['password'])
+                self.start_core(dict(log={'disabled':True},inbounds=[local],outbounds=[upstream]),second)
+                tcp.settimeout(3)
+                tcp.accept()[0].close()
             tcp.settimeout(3 if healthy else .6)
             udp.settimeout(3 if healthy else .6)
             with socket.create_connection((LOCAL,client),timeout=3) as c:

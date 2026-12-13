@@ -9,6 +9,8 @@ import gateway
 FORMATS = {
     'stash': ('Stash', 'Stash.yaml', '策略组与默认出口'),
     'mihomo': ('Clash Meta / Mihomo', 'Mihomo.yaml', '策略组与默认出口'),
+    'stashrules': ('Stash · 业务分流','Stash-Rules.yaml','国内默认直连，游戏默认固定第一主节点。请检查客户端 GeoIP 库。'),
+    'mihomorules': ('Mihomo · 业务分流','Mihomo-Rules.yaml','国内默认直连，游戏默认固定第一主节点。请检查客户端 GeoIP 库。'),
     'provider': ('Clash 代理集', 'proxies.yaml', '仅节点，用于 proxy-providers'),
     'singbox': ('sing-box', 'sing-box.json', 'TUN、加密 DNS 与出口选择'),
     'outbounds': ('sing-box 出站', 'outbounds.json', '用于合并到已有配置'),
@@ -23,7 +25,7 @@ def authority(host):
     return '['+host+']' if ':' in host else host
 
 
-def render(nodes, fmt):
+def render(nodes, fmt, profiles=None, configs=None):
     gateway.require(fmt in FORMATS and 0 < len(nodes) <= 32, '没有可导出的线路')
     for n in nodes:
         gateway.ip(n['server'])
@@ -32,6 +34,9 @@ def render(nodes, fmt):
                         re.fullmatch('iwan[0-9]{1,4}',n['name']) and
                         re.fullmatch('[A-Za-z0-9_-]{32,64}',n['password']), '节点格式无效')
     names=[n['name'] for n in nodes]
+    if fmt in ('stashrules','mihomorules'):
+        gateway.require(configs,'缺少线路配置')
+        return mobile(nodes,profiles or {},configs)
     if fmt in ('stash','mihomo'):
         return gateway.stash(nodes)
     if fmt=='provider':
@@ -72,3 +77,75 @@ def inventory(root):
         if line.startswith('proxies: '):
             return json.loads(line[9:])
     raise ValueError('原有清单格式不兼容')
+
+
+BUSINESS = {
+    '游戏加速': ['steampowered.com','steamserver.net','steamcontent.com','steamcommunity.com',
+               'epicgames.com','riotgames.com','leagueoflegends.com','battle.net'],
+    '流媒体': ['youtube.com','youtu.be','ytimg.com','googlevideo.com','netflix.com',
+             'nflxvideo.net','nflximg.net','nflxso.net','disneyplus.com'],
+    'AI 服务': ['openai.com','chatgpt.com','oaistatic.com','oaiusercontent.com',
+              'claude.ai','anthropic.com','gemini.google.com','aistudio.google.com'],
+}
+
+
+def mobile(nodes, profiles, configs):
+    """Keep additional unchained listeners out of all automatic groups."""
+    proxies, direct, chain, primary = [], [], [], []
+    for n in nodes:
+        name=n['name']
+        cfg=configs[name]
+        profile=profiles.get(name,{})
+        title=(profile.get('label') or '专线')+' · '+name
+        landed=cfg['route']['final']=='exit'
+        label=title+' → '+(profile.get('landing') or '落地') if landed else title
+        proxies.append(dict(n,name=label))
+        primary.append(label)
+        (chain if landed else direct).append(label)
+        if len(cfg['inbounds'])==2:
+            extra=cfg['inbounds'][1]
+            gateway.require(landed and extra['tag']=='dedicated','独立入口配置无效')
+            proxies.append(dict(n,name=title,port=extra['listen_port'],password=extra['password']))
+            direct.append(title)
+    groups=[]
+    def add(title,items,kind='select',**params):
+        if items:
+            groups.append(dict(name=title,type=kind,proxies=items,**params))
+    add('专线直出',direct)
+    add('链式代理',chain)
+    add('手动线路',primary)
+    if len(primary)>1:
+        check=dict(url='https://www.gstatic.com/generate_204',interval=300)
+        add('延迟优选',primary,'url-test',tolerance=50,**check)
+        add('故障转移',primary,'fallback',**check)
+        add('负载均衡',primary,'load-balance',strategy='consistent-hashing',**check)
+    choices=['手动线路']+[g['name'] for g in groups if g['name']!='手动线路']
+    add('出口',choices)
+    add('国内网络',['DIRECT','出口'])
+    rules=[]
+    for group,domains in BUSINESS.items():
+        # A fixed node is the initial gaming choice, independent of load balancing.
+        options=primary+['出口'] if group=='游戏加速' else ['出口']+primary
+        add(group,options+choices+['DIRECT'])
+        rules.extend('DOMAIN-SUFFIX,'+domain+','+group for domain in domains)
+    rules.extend(['DOMAIN-SUFFIX,cn,国内网络','GEOIP,CN,国内网络','MATCH,出口'])
+    doc={'mode':'rule','proxies':proxies,'proxy-groups':groups,'rules':rules}
+    return ''.join(f'{k}: '+json.dumps(v,ensure_ascii=False)+'\n' for k,v in doc.items())
+
+def export(root,fmt):
+    gateway.require(not (root/'.pending').exists(),'配置写入或恢复中，请稍后重试')
+    nodes=inventory(root)
+    if fmt not in ('stashrules','mihomorules'):
+        return render(nodes,fmt)
+    path=root/'profiles.json'
+    profiles=json.loads(path.read_text()) if path.exists() else {}
+    configs={}
+    for n in nodes:
+        name=n['name']
+        gateway.require(re.fullmatch('iwan[0-9]{1,4}',name),'网卡名错误')
+        cfg=json.loads((root/(name+'.json')).read_text())
+        primary=cfg['inbounds'][0]
+        gateway.require(primary['listen_port']==n['port'] and primary['password']==n['password'],
+                        '入口清单与核心配置不一致')
+        configs[name]=cfg
+    return render(nodes,fmt,profiles,configs)

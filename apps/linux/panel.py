@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
 import gateway as g
-from subscriptions import FORMATS,inventory,render
+from subscriptions import FORMATS,inventory,export
 
 LOCK=threading.RLock()
 
@@ -89,6 +89,19 @@ def set_exit(cfg,out,nodes):
     cfg['route']['final']='exit' if out else 'via-iwan'
 
 
+def dedicated(cfg,port=None,password=None):
+    """Attach a separately authenticated inbound after shared DNS and IP guards."""
+    cfg['inbounds']=cfg['inbounds'][:1]
+    rules=cfg['route']['rules']
+    rules[:]=[r for r in rules if r.get('inbound')!='dedicated']
+    if port:
+        g.require(cfg['route']['final']=='exit','仅链式线路可增设直出入口')
+        extra=dict(cfg['inbounds'][0],tag='dedicated',listen_port=port,
+                   password=password or secrets.token_urlsafe(32))
+        cfg['inbounds'].append(extra)
+        rules.append(dict(inbound='dedicated',action='route',outbound='via-iwan'))
+
+
 class Store:
     def __init__(self,root,binary):
         self.root,self.binary=root,binary
@@ -111,7 +124,7 @@ class Store:
     def restore(self):
         pending=self.root/'.pending'
         for name,old in json.loads(pending.read_text()).items():
-            g.require(re.fullmatch(r'(iwan[0-9]{1,4}\.(json|conf)|nodes\.json|Stash\.yaml)',name),'恢复记录错误')
+            g.require(re.fullmatch(r'(iwan[0-9]{1,4}\.(json|conf)|nodes\.json|profiles\.json|Stash\.yaml)',name),'恢复记录错误')
             if old is None:
                 (self.root/name).unlink(missing_ok=True)
             else:
@@ -132,11 +145,24 @@ class Store:
             self.restore()
             raise
 
+    def profiles(self):
+        path=self.root/'profiles.json'
+        return json.loads(path.read_text()) if path.exists() else {}
+
+    def config(self,name):
+        g.require(re.fullmatch('iwan[0-9]{1,4}',name),'网卡名错误')
+        return json.loads((self.root/(name+'.json')).read_text())
+
+    def export(self,fmt):
+        return export(self.root,fmt)
+
     def describe(self,node):
         name=node['name']
         fields=dict(s.split('=',1) for s in (self.root/(name+'.conf')).read_text().splitlines() if '=' in s)
         data={k:fields[k] for k in ('port','server','mtu','encrypt','srlinks')}
         cfg=json.loads((self.root/(name+'.json')).read_text())
+        data.update(self.profiles().get(name,{}))
+        data['extra_port']=cfg['inbounds'][1]['listen_port'] if len(cfg['inbounds'])>1 else ''
         ips=g.tunnel_ips(name)
         data.update(name=name,public=node['server'],listen_port=node['port'],listen=cfg['inbounds'][0]['listen'],
                     ips=ips,ready=bool(ips),tunnel=status(name,'tunnel'),proxy=status(name,'proxy'),
@@ -159,13 +185,22 @@ class Store:
         name=data['name']
         g.require(re.fullmatch('iwan[0-9]{1,4}',name),'网卡名错误')
         old=next((n for n in nodes if n['name']==name),None)
+        profiles=self.profiles()
+        if op=='labels':
+            g.require(old,'无此线路')
+            entry={k:data[k].strip() for k in ('label','landing')}
+            for value in entry.values():
+                g.require(re.fullmatch(r'[一-鿿A-Za-z0-9 _.-]{0,32}',value),'名称无效')
+            profiles[name]=entry
+            self.commit({'profiles.json':json.dumps(profiles)})
+            return {}
         if op in ('start','stop'):
             g.require(old,'无此线路')
             order=['tunnel','proxy'] if op=='start' else ['proxy','tunnel']
             for kind in order:
                 g.require(service(name,kind,op).returncode==0,'服务操作失败，请检查 systemd 状态')
             return {}
-        g.require(op in ('create','edit','delete','rekey','account','egress'),'未知操作')
+        g.require(op in ('create','edit','delete','rekey','account','egress','dedicated'),'未知操作')
         g.require((old is None)==(op=='create'),'线路不存在或重名')
         g.require(all(status(name,k) in ('inactive','failed') for k in ('proxy','tunnel')),
                   '请先停止线路并确认 systemd 状态')
@@ -176,17 +211,31 @@ class Store:
                 g.require(service(name,kind,'is-enabled').stdout.strip() in ('disabled','not-found'),
                           '请先取消服务开机启动')
             nodes.remove(old)
-            changes={cf:None,jf:None}
+            profiles.pop(name,None)
+            changes={cf:None,jf:None,'profiles.json':json.dumps(profiles)}
+        elif op=='dedicated':
+            cfg=self.config(name)
+            raw=data['extra_port']
+            port=None if raw=='' else g.number(raw,1024,65535)
+            previous=cfg['inbounds'][1:] or [{}]
+            dedicated(cfg,port,previous[0].get('password'))
+            changes={jf:json.dumps(cfg,indent=2)}
         elif op=='account':
             fields=dict(s.split('=',1) for s in (self.root/cf).read_text().splitlines() if '=' in s)
             fields.update(name=name,username=data['username'],password=data['password'])
             changes={cf:g.line(fields)}
         elif op=='egress':
             cfg=json.loads((self.root/jf).read_text())
-            set_exit(cfg,make_exit(data),nodes)
+            out=make_exit(data)
+            set_exit(cfg,out,nodes)
+            if not out:
+                dedicated(cfg)
+            profiles.get(name,{}).pop('landing',None)
             changes={jf:json.dumps(cfg,indent=2)}
         elif op=='rekey':
             cfg=json.loads((self.root/jf).read_text())
+            for extra in cfg['inbounds'][1:]:
+                extra['password']=secrets.token_urlsafe(32)
             cfg['inbounds'][0]['password']=old['password']=secrets.token_urlsafe(32)
             changes={jf:json.dumps(cfg,indent=2)}
         else:
@@ -221,8 +270,19 @@ class Store:
                     g.require(out['server']!=public,'本机地址与已有落地冲突')
                     if item==node:
                         set_exit(cfg,out,nodes)
+                        for extra in saved['inbounds'][1:]:
+                            dedicated(cfg,extra['listen_port'],extra['password'])
             changes={cf:g.line(params),jf:json.dumps(cfg,indent=2)}
+        if op=='egress':
+            changes['profiles.json']=json.dumps(profiles)
         if changes.get(jf):
+            used={18770,18771}
+            for item in nodes:
+                current=cfg if item['name']==name else self.config(item['name'])
+                for inbound in current['inbounds']:
+                    p=inbound['listen_port']
+                    g.require(p not in used,'监听端口冲突')
+                    used.add(p)
             with tempfile.TemporaryDirectory(dir=self.root) as d:
                 tmp=Path(d)/'check.json'
                 g.save(tmp,changes[jf])
@@ -299,7 +359,7 @@ class API(BaseHTTPRequestHandler):
         with LOCK:
             if feed and not secrets.compare_digest(self.server.store.link(fmt),self.path):
                 return self.reply(404,{})
-            document=render(inventory(self.server.store.root),fmt)
+            document=self.server.store.export(fmt)
         return self.reply(200,document,'text/plain',FORMATS[fmt][1])
 
 

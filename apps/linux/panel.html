@@ -16,7 +16,9 @@ fieldset{border:0;min-width:0;padding:0;margin:12px 0}*{box-sizing:border-box}bo
 <section id="exports" hidden>
 <h1>客户端与订阅</h1><p class="muted">多个客户端共用同一份线路清单。各客户端分别选择出口，策略不会跨设备同步。</p>
 <div class="card"><h2>导出节点</h2><div class="grid"><label>客户端或格式<select id="fmt"></select></label><label>订阅服务 HTTPS 地址（可选）<input id="base" placeholder="https://sub.example.com" autocomplete="off"></label></div>
-<p id="hint"></p><div class="flex"><button class="primary" id="download">下载文件</button><button id="copy">复制订阅地址</button></div>
+<p id="hint"></p><div id="guide" hidden class="card row"><h3>手机策略组</h3>
+<p>专线直出由派网后台选路。链式代理会追加本机设置的落地。延迟优选、故障转移和负载均衡仅使用主端口，可能跨线路切换。</p>
+<p>游戏加速、流媒体、AI 服务按内置域名匹配。游戏默认固定首条主线路，国内网络默认直连，其余跟随出口。可在手机上切换。</p></div><div class="flex"><button class="primary" id="download">下载文件</button><button id="copy">复制订阅地址</button></div>
 <p class="notice">订阅和文件内含代理密码。只通过可信渠道传输。使用订阅前需单独部署 HTTPS 反向代理，仅开放订阅端口的 /sub/ 路径。</p>
 <p class="muted">多条线路的 Stash 和 Mihomo 配置包含自动测速策略，会访问 www.gstatic.com。sing-box 完整配置接管系统流量并使用 Cloudflare DoH。其他格式请按客户端用途导入。</p></div>
 <div class="card row"><h2>访问管理</h2><p>重置后，所有客户端的旧链接立即失效。已下载的节点仍可使用，如需撤销请同时更换对应线路的代理密码。</p><button id="rotate" class="red">重置所有订阅链接</button></div>
@@ -40,6 +42,13 @@ fieldset{border:0;min-width:0;padding:0;margin:12px 0}*{box-sizing:border-box}bo
 <p class="notice" id="formError" hidden></p><button class="primary">校验并保存</button></form></dialog>
 <dialog id="settings"><form id="options" autocomplete="off">
 <div class="flex"><h2 id="heading"></h2><button class="push" type="button" id="cancel">关闭</button></div>
+<fieldset id="labelsFields" class="grid">
+<label>专线名称<input name="label" maxlength="32" placeholder="默认显示专线和接口名"></label>
+<label>落地名称<input name="landing" maxlength="32" placeholder="默认显示落地"></label>
+</fieldset>
+<fieldset id="dedicatedFields">
+<label>附加代理端口（留空关闭）<input name="extra_port" type="number" min="1024" max="65535"></label>
+</fieldset>
 <fieldset id="accountFields" class="grid">
 <label>派网账号<input name="username" required></label>
 <label>派网密码<input name="password" type="password" autocomplete="new-password" required></label>
@@ -104,16 +113,25 @@ $('kind').onchange=()=>{
 $('cancel').onclick=()=>$('settings').close()
 $('settings').onclose=()=>$('options').reset()
 function options(line,op){
- const account=op==='account',form=$('options')
+ const form=$('options')
  form.reset()
- $('heading').textContent=(account?'更换专线账号':'设置落地')+' · '+line.name
- toggle($('accountFields'),!account);toggle($('exitFields'),account)
+ const titles={account:'更换专线账号',egress:'设置落地',labels:'订阅名称',dedicated:'增加专线直出'}
+ $('heading').textContent=titles[op]+' · '+line.name
+ for(const k of ['account','labels','dedicated'])toggle($(k+'Fields'),op!==k)
+ toggle($('exitFields'),op!=='egress')
+ for(const k of ['label','landing','extra_port'])form.elements.namedItem(k).value=line[k]||''
+ form.elements.namedItem('landing').disabled=line.egress==='direct'
  $('kind').value=line.egress;$('kind').onchange()
- $('instructions').textContent=account?'沿用已有入口和路径。保存后需启动线路验证账号，不会从后台拉取新线路。':'派网后台已指定下一跳时通常无需再加落地。选其他协议会在专线后追加一跳。保存会替换本机落地，客户端订阅保持不变。'
+ $('instructions').textContent={
+ account:'沿用已有入口和路径。保存后需启动线路验证账号，不会从后台拉取新线路。',
+ egress:'切回派网选路会移除附加直出端口。更换落地后请重新设置落地名称。',
+ labels:'业务分流订阅使用此名称。支持中文、英文、数字、空格和 _ . - 。更名后请更新订阅并检查策略选择。',
+ dedicated:'为同一专线增加独立密码的 SS 入口，跳过本机落地，仍由派网选路。仅业务分流订阅提供此节点。请先限制防火墙来源，再开放对应 TCP 和 UDP 端口。'
+ }[op]
  $('optionsError').hidden=true
  form.onsubmit=async e=>{
  e.preventDefault()
- try{await api(op,{name:line.name,...Object.fromEntries(new FormData(form))});$('settings').close();tell('已保存，请启动线路验证');await refresh()}
+ try{await api(op,{name:line.name,...Object.fromEntries(new FormData(form))});$('settings').close();tell(op==='labels'?'名称已保存，请更新业务分流订阅':'已保存，请启动线路验证');await refresh()}
  catch(err){$('optionsError').hidden=false;$('optionsError').textContent=err.message}
  }
  $('settings').showModal()
@@ -127,15 +145,17 @@ function render(){
  for(const line of list){
  const el=document.createElement('div');el.className='card row'
  el.innerHTML='<div class="flex"><h3></h3><span class="badge"></span><div class="push flex"></div></div><p></p><small></small>'
- el.querySelector('h3').textContent=line.name
+ el.querySelector('h3').textContent=(line.label?line.label+' · ':'')+line.name
  const badge=el.querySelector('.badge');badge.textContent=line.ready?'接口就绪':'接口未就绪';badge.classList.toggle('ok',line.ready)
  el.querySelector('p').textContent='代理入口 '+(line.public.includes(':')?'['+line.public+']':line.public)+':'+line.listen_port+'　隧道 IPv4 '+(line.ips.join('、')||'—')+'　隧道 '+units[line.tunnel]+' · 代理进程 '+units[line.proxy]
- el.querySelector('small').textContent='接收 '+bytes(line.traffic[0])+'　发送 '+bytes(line.traffic[1])+'　MTU '+line.mtu+'　出口配置 · '+exits[line.egress]
- for(const [op,title] of [['start','启动'],['stop','停止'],['edit','编辑'],['account','账号'],['egress','落地'],['rekey','更换代理密码'],['delete','删除']]){
+ el.querySelector('small').textContent='接收 '+bytes(line.traffic[0])+'　发送 '+bytes(line.traffic[1])+'　MTU '+line.mtu+'　出口配置 · '+exits[line.egress]+(line.landing?' · '+line.landing:'')+(line.extra_port?'　直出端口 '+line.extra_port:'')
+ for(const [op,title] of [['start','启动'],['stop','停止'],['edit','编辑'],['account','账号'],['labels','订阅名称'],['dedicated','直出端口'],['egress','落地'],['rekey','更换代理密码'],['delete','删除']]){
+ if(op==='dedicated'&&line.egress==='direct')continue
  const b=document.createElement('button');b.textContent=title
  if(op==='delete')b.className='red'
  b.onclick=async()=>{if(op==='edit')return showForm(line)
- if(op==='account'||op==='egress'){
+ if(op==='labels')return options(line,op)
+ if(['account','egress','dedicated'].includes(op)){
  if(![line.tunnel,line.proxy].every(x=>['inactive','failed'].includes(x)))return tell('请先停止线路并刷新状态')
  return options(line,op)
  }
@@ -156,7 +176,7 @@ async function refresh(){
 $('login').onsubmit=async e=>{e.preventDefault();token=$('key').value.trim();$('key').value=''
  try{await refresh();$('login').hidden=true;$('app').hidden=false;$('logout').hidden=false
  for(const [key,[label]] of Object.entries(state.formats))$('fmt').add(new Option(label,key))
- $('fmt').onchange=()=>$('hint').textContent=state.formats[$('fmt').value][2];$('fmt').onchange()
+ $('fmt').onchange=()=>{$('hint').textContent=state.formats[$('fmt').value][2];$('guide').hidden=!$('fmt').value.endsWith('rules')};$('fmt').onchange()
  }catch(e){tell(e.message);token=''}}
 $('logout').onclick=()=>location.reload()
 $('refresh').onclick=()=>refresh().catch(e=>tell(e.message))

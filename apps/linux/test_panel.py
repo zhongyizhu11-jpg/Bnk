@@ -15,6 +15,68 @@ from test_gateway import SAMPLE, ALT
 
 
 class Panel(unittest.TestCase):
+    def test_parallel_nodes_and_mobile_rules(self):
+        act=self.s.act
+        act('create',self.sample)
+        alias=dict(name='iwan0',label='线路甲',landing='落地乙')
+        extra=dict(name='iwan0',extra_port=32000)
+        with self.assertRaises(ValueError):
+            act('dedicated',extra)
+        act('egress',dict(name='iwan0',kind='trojan',host='8.8.8.8',exit_port=443,
+                          sni='example.org',secret='private-landing'))
+        act('dedicated',extra)
+        with patch('panel.status',return_value='active'):
+            act('labels',alias)
+        for bad in ('name,REJECT','abc\nname','x'*33):
+            with self.assertRaises(ValueError):
+                act('labels',dict(alias,label=bad))
+        for port in (18771,self.sample['listen_port']):
+            with self.assertRaises(ValueError):
+                act('dedicated',dict(extra,extra_port=port))
+        other=dict(ALT,public=self.sample['public'],listen='127.0.0.1')
+        with self.assertRaises(ValueError):
+            act('create',dict(other,listen_port=32000))
+        act('create',other)
+        act('edit',dict(self.sample,mtu='1350'))
+        path=act('link',dict(format='stashrules'))['path']
+        status,doc=self.call(path,admin=False,auth=False)
+        self.assertEqual(status,200)
+        self.assertNotIn('private-landing',doc)
+        self.assertEqual(self.s.export('mihomorules'),doc)
+        dest=self.root/'mobile.yaml'
+        subprocess.run(['python3','-IB',str(Path(panel.__file__).with_name('gateway.py')),
+                        'export','stashrules',dest,'--root',self.root],check=True)
+        self.assertEqual(dest.read_text(),doc)
+        data=yaml.safe_load(doc)
+        main,parallel,other=data['proxies']
+        self.assertEqual(parallel['port'],32000)
+        self.assertNotEqual(main['password'],parallel['password'])
+        self.assertIn('线路甲',main['name'])
+        self.assertIn('落地乙',main['name'])
+        for fmt in set(FORMATS)-{'stashrules','mihomorules'}:
+            self.assertNotIn(parallel['password'],self.s.export(fmt))
+        cfg=self.s.config('iwan0')
+        self.assertEqual(cfg['inbounds'][1]['password'],parallel['password'])
+        self.assertEqual(cfg['route']['rules'][-1]['outbound'],'via-iwan')
+        self.assertEqual(cfg['route']['rules'][-2]['action'],'reject')
+        groups={g['name']:g['proxies'] for g in data['proxy-groups']}
+        self.assertEqual(groups['链式代理'],[main['name']])
+        self.assertIn(parallel['name'],groups['专线直出'])
+        for k in ('延迟优选','故障转移','负载均衡'):
+            self.assertEqual(groups[k],[main['name'],other['name']])
+        self.assertEqual(groups['游戏加速'][0],main['name'])
+        self.assertEqual(groups['国内网络'][0],'DIRECT')
+        self.assertEqual(data['rules'][-1],'MATCH,出口')
+        self.assertIn('DOMAIN-SUFFIX,chatgpt.com,AI 服务',data['rules'])
+        self.assertIn('DOMAIN-SUFFIX,netflix.com,流媒体',data['rules'])
+        act('rekey',extra)
+        for item in (main,parallel):
+            self.assertNotIn(item['password'],self.s.export('stashrules'))
+        act('egress',dict(name='iwan0',kind='direct'))
+        self.assertEqual(len(self.s.config('iwan0')['inbounds']),1)
+        self.assertNotIn('链式代理',self.s.export('stashrules'))
+        self.assertNotIn('dedicated',str(self.s.config('iwan0')))
+
     def test_chain_and_account(self):
         self.s.act('create',dict(self.sample,srpassword='keep-this'))
         node=inventory(self.root)[0]

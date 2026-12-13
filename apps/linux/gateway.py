@@ -231,8 +231,8 @@ def main():
         print('已生成配置：',a.output,'。仅将 Stash.yaml 安全传到手机。')
     elif a.command=='export':
         sys.path.insert(0,str(Path(__file__).resolve().parent))
-        from subscriptions import render, inventory
-        save(a.output,render(inventory(a.root),a.format))
+        from subscriptions import export as document
+        save(a.output,document(a.root,a.format))
     elif a.command=='extract':
         extract(a.archive,a.destination,platform.machine())
     elif a.command=='serve':
