@@ -9,15 +9,24 @@ def run(*args):
 def check(ok,message):
     if not ok: raise ValueError(message)
 
-def validate(profile, ent, team, bundle, device):
+def validate(profile, ent, team, bundle, device, vpn=True, group=None):
     check(profile['ExpirationDate'] > datetime.datetime.utcnow(),'描述文件已过期')
     check(team in profile['TeamIdentifier'] and device.lower() in
           [x.lower() for x in profile.get('ProvisionedDevices',[])], '团队或设备不匹配')
     allowed = profile['Entitlements']
     key = 'com.apple.developer.networking.networkextension'
     for obj in (allowed,ent):
-        check('packet-tunnel-provider' in obj.get(key,[]),'缺少 Packet Tunnel 权限')
+        if vpn: check('packet-tunnel-provider' in obj.get(key,[]),'缺少 Packet Tunnel 权限')
         check(obj.get('com.apple.developer.team-identifier')==team,'签名团队不匹配')
+    if group:
+        check(group in ent.get('com.apple.security.application-groups', []), '共享组不匹配')
+        for name, values in ent.items():
+            if not isinstance(values, list) or not name.startswith('com.apple.'):
+                continue
+            choices = allowed.get(name, [])
+            check(isinstance(choices, list) and all(
+                any(v == choice or (choice.endswith('*') and v.startswith(choice[:-1]))
+                    for choice in choices) for v in values), '描述文件缺少权限 ' + name)
     appid=ent.get('application-identifier')
     check(appid == allowed.get('application-identifier') and
           appid in [prefix+'.'+bundle for prefix in profile['ApplicationIdentifierPrefix']],
@@ -26,14 +35,17 @@ def validate(profile, ent, team, bundle, device):
 def inspect(app,team,device):
     run('codesign','--verify','--deep','--strict',app)
     found=False
-    for target in [app,*list((app/'PlugIns').glob('*.appex'))]:
+    base = plistlib.loads((app/'Info.plist').read_bytes())['CFBundleIdentifier']
+    for target in [app, *app.rglob('*.appex')]:
         info=plistlib.loads((target/'Info.plist').read_bytes())
         tunnel=info.get('NSExtension',{}).get('NSExtensionPointIdentifier')=='com.apple.networkextension.packet-tunnel'
-        if not tunnel and target!=app: continue
+        check(info.get('BasePackageIdentifier') == base and
+              info.get('AppGroupIdentifier') == 'group.' + base, '扩展与主程序配置不一致')
+        check(target == app or info['CFBundleIdentifier'].startswith(base + '.'), '扩展标识错误')
         found |= tunnel
         profile=plistlib.loads(subprocess.check_output(['security','cms','-D','-i',target/'embedded.mobileprovision']))
         ent=plistlib.loads(subprocess.check_output(['codesign','-d','--entitlements',':-',target]))
-        validate(profile,ent,team,info['CFBundleIdentifier'],device)
+        validate(profile,ent,team,info['CFBundleIdentifier'],device,target == app or tunnel,'group.' + base)
     check(found,'没有嵌入 Packet Tunnel 扩展')
 
 def main():

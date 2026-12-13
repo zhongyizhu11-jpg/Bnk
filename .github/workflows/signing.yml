@@ -1,0 +1,34 @@
+name: Offline signing checks
+on:
+  push:
+    paths: ['Signing/**', '.github/workflows/signing.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-26
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: python3 -B Signing/test.py
+      - name: Check availability of pinned build
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          available=$(gh api repos/zhongyizhu11-jpg/Bnk/actions/runs/49062169675/artifacts --jq '[.artifacts[] | select(.id==16654807624 and .expired==false)] | length')
+          echo "available=$available" >> "$GITHUB_OUTPUT"
+          if [ "$available" = 0 ]; then echo "::warning::Pinned artifact expired. Only profile tests executed."; fi
+      - uses: actions/download-artifact@v5
+        if: steps.build.outputs.available == '1'
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49062169675
+          name: iWAN-unsigned-needs-Apple-signing
+      - name: Verify temporary signature structure
+        if: steps.build.outputs.available == '1'
+        run: python3 -B Signing/smoke.py iWAN-unsigned.ipa

@@ -1,6 +1,31 @@
-此工具不含客户端，未在 macOS 上实际导出。需要 Mac、Xcode 16、Python 3、已注册的测试设备和支持 Network Extensions 的 Apple 开发团队。先在 Xcode 为主程序和 Packet Tunnel 扩展配置同一团队、独立 Bundle ID、自动签名及 Packet Tunnel 权限，准备本地证书和描述文件。脚本不自动注册设备或申请权限。
-在工程目录运行以下命令，替换工程名、共享 Scheme、团队 ID 和设备 UDID。
+# iWAN Mobile 本地开发签名
+
+此工具仅针对 Bnk 的 283c7b6 构建。下载原始 iWAN-unsigned.ipa 与 Signing 目录，使用 macOS、Python 3 和 Xcode 命令行工具。签名过程无需将证书或私钥上传至 GitHub。普通自建证书无法授权 iPhone 上的 Packet Tunnel。先核对原包摘要和七个目标。
+
+```bash
+python3 Signing/resign.py iWAN-unsigned.ipa --check
+security find-identity -v -p codesigning
 ```
-BUNDLE_BASE=com.example.myapp python3 Signing/export.py iWAN.xcodeproj iWAN ABCDEFGHIJ DEVICE_UDID
+
+在 Mac 钥匙串保留 Apple Development 身份及私钥。使用同一团队和已登记 iPhone 的开发描述文件。主程序标识以 com.example.iwan 为例，替换为团队实际的 App ID。每项均须显式注册并加入 group.com.example.iwan。描述文件放在仓库外，同下表标识加 .mobileprovision 后缀命名。
+
+|标识|附加能力|
+|---|---|
+|com.example.iwan|Packet Tunnel、iCloud Documents|
+|com.example.iwan.extension|Packet Tunnel，授权时附加 Wi-Fi 信息和组播|
+|com.example.iwan.intents|iCloud Documents|
+|com.example.iwan.widget|无|
+|com.example.iwan.action|无|
+|com.example.iwan.share|无|
+|com.example.iwan.fileprovider|无|
+
+主程序和 Intents 共用 iCloud.com.example.iwan。没有组播或 Wi-Fi 授权时，依赖这些权限的功能受限。配置本机 shell 变量后运行以下命令。IDENTITY 为上面 security 输出的开发证书 40 位 SHA-1 指纹。
+
+```bash
+python3 Signing/resign.py iWAN-unsigned.ipa --profiles "$HOME/iwan-profiles" \
+  --base "$BUNDLE_BASE" --team "$TEAM_ID" --udid "$DEVICE_UDID" --identity "$IDENTITY"
 ```
-也支持 xcworkspace。输出 iWAN-development.ipa 用于开发设备，可通过 Xcode 的 Devices and Simulators 安装。按系统提示开启开发者模式。校验通过仍需实机测试安装、启动与隧道。证书私钥和账号密码留在本机。
+
+输出 iWAN-development.ipa。使用 Xcode 的 Devices and Simulators 在对应设备安装，按系统要求开启开发者模式。脚本不自动申请权限、证书或注册设备。签名和描述文件校验不能代替真机验证。离线测试使用临时签名，运行结束会丢弃测试产物。未验证真实 Apple 身份签名及安装。
+
+从源码重新归档时在完整仓库执行 bash build-ios.sh，使用本机 Xcode 自动签名设置。新构建的 IPA 与本脚本固定的摘要不同。
