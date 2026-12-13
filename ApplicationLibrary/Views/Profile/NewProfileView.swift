@@ -92,7 +92,7 @@ public struct NewProfileView: View {
                     #endif
                     #if os(iOS)
                     if !viewModel.fileImport {
-                        Toggle("Shadowsocks 节点与策略", isOn: $viewModel.chainEnabled)
+                        Toggle("代理节点与策略", isOn: $viewModel.chainEnabled)
                         if viewModel.chainEnabled {
                             Toggle("从节点链接导入", isOn: $viewModel.useLinks)
                             if viewModel.useLinks {
@@ -101,7 +101,7 @@ public struct NewProfileView: View {
                                     Text("手动选择").tag(1)
                                     Text("测速优选").tag(2)
                                 }
-                                Text("每行一个 ss:// 链接，或粘贴整段 Base64。仅支持 IP 地址、无插件的 AES-128/256-GCM 和 ChaCha20-IETF-Poly1305。")
+                                Text("每行一个 SS、VLESS、VMess 或 Trojan 链接，也可粘贴整段 Base64。服务器须填 IP。SS 不支持插件，其他三种协议仅支持 TLS 下的 TCP 或 WebSocket，证书域名请填 SNI。")
                                     .font(.footnote)
                                 TextEditor(text: $viewModel.nodeLinks)
                                     .autocapitalization(.none)
@@ -142,6 +142,11 @@ public struct NewProfileView: View {
                             }
                             Toggle("局域网直连", isOn: $viewModel.directLAN)
                             Toggle("使用 DoT（默认 DoH）", isOn: $viewModel.dot)
+                            Toggle("Fake-IP 虚拟地址", isOn: $viewModel.fakeIP)
+                            if viewModel.fakeIP {
+                                Text("A 和 AAAA 查询返回虚拟地址。局域网域名发现、依赖真实 IP 的规则或游戏可能受影响。其他查询仍走所选加密 DNS。")
+                                    .font(.footnote)
+                            }
                             Text("密码将保存在本地配置文件中，分享配置前请删除密码。").font(.footnote)
                         }
                     }

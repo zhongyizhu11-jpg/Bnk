@@ -29,6 +29,7 @@ public final class NewProfileViewModel: BaseViewModel {
     public var directLAN = false
     public var chainRules = ""
     public var dot = false
+    public var fakeIP = false
     public var fileImport = false
     public var fileURL: URL?
     public var remotePath = ""
@@ -249,13 +250,7 @@ extension NewProfileViewModel {
             route["rules"] = rules
             config["route"] = route
         }
-        if dot {
-            var dns = config["dns"] as! [String: Any]
-            var servers = dns["servers"] as! [[String: Any]]
-            servers[0]["type"] = "tls"
-            dns["servers"] = servers
-            config["dns"] = dns
-        }
+        try ChainDNS.apply(to: &config, dot: dot, fakeIP: fakeIP)
         return String(decoding: try JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted]), as: UTF8.self)
     }
 }

@@ -67,3 +67,50 @@ for invalid in ["",a+"\n"+a,"ss://bad@127.0.0.1:443",c+"?plugin=no", c+"\ninvali
         precondition(!error.localizedDescription.contains(auth))
     }
 }
+
+let id = "12345678-1234-4234-8234-123456789abc"
+let vless = "vless://\(id)@127.0.0.1:31801?security=tls&encryption=none&flow=xtls-rprx-vision&sni=test.example"
+let trojan = "trojan://sample%3Aonly@[::1]:31802?security=tls&type=ws&host=test.example&path=%2Fws&sni=test.example"
+let vmJSON: [String:Any] = ["v":"2","add":"127.0.0.1","port":31803,"id":id,"aid":"0",
+                            "net":"ws","type":"none","path":"/vm","host":"test.example","tls":"tls","sni":"test.example"]
+func vmLink(_ obj: [String:Any]) throws -> String {
+    "vmess://" + (try JSONSerialization.data(withJSONObject: obj)).base64EncodedString()
+}
+let vmess = try vmLink(vmJSON)
+let mixed = Data([a,vless,trojan,vmess].joined(separator:"\n").utf8).base64EncodedString()
+for mode in 0...2 {
+    let nodes = try ChainImport.build(mixed,mode:mode)
+    precondition(nodes[1]["flow"] as? String == "xtls-rprx-vision")
+    precondition(nodes[2]["password"] as? String == "sample:only")
+    precondition((nodes[2]["transport"] as? [String:Any])?["path"] as? String == "/ws")
+    precondition(nodes[3]["uuid"] as? String == id)
+    for index in 1...3 {
+        precondition((nodes[index]["tls"] as? [String:Any])?["insecure"] as? Bool == false)
+    }
+    for dot in [false,true] {
+        for fake in [false,true] {
+            let server: [String:Any] = ["type":"https","tag":"secure","server":"1.1.1.1","tls":["server_name":"cloudflare-dns.com"],"detour":"exit"]
+            var cfg: [String:Any] = ["dns":["servers":[server],"final":"secure"] as [String:Any],
+                                      "outbounds":nodes, "route":["final":"exit"]]
+            try ChainDNS.apply(to:&cfg,dot:dot,fakeIP:fake)
+            let dns = cfg["dns"] as! [String:Any]
+            let servers = dns["servers"] as! [[String:Any]]
+            precondition(servers.count == (fake ? 2 : 1))
+            precondition(servers[0]["type"] as? String == (dot ? "tls" : "https"))
+            print("MIXED " + String(decoding:try JSONSerialization.data(withJSONObject:cfg),as:UTF8.self))
+        }
+    }
+}
+var brokenVM = vmJSON
+brokenVM["aid"] = 2
+let badVM = try vmLink(brokenVM)
+for line in [badVM, "vmess://@@", vless+"&security=tls", vless+"&type=ws", trojan+"&allowInsecure=1",
+             trojan+"&fp=chrome",vless.replacingOccurrences(of:id,with:"invalid"),
+             vless.replacingOccurrences(of:"tls",with:"none"),trojan+"&path=/other",trojan+"&unknown=1"] {
+    do {
+        _ = try ChainImport.build(a+"\n"+line, mode:1)
+        fatalError("invalid mixed input accepted")
+    } catch {
+        precondition(!error.localizedDescription.contains("sample"))
+    }
+}
