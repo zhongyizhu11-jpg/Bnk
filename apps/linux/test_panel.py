@@ -15,6 +15,56 @@ from test_gateway import SAMPLE, ALT
 
 
 class Panel(unittest.TestCase):
+    def test_vps_policy(self):
+        act=self.s.act
+        act('create',self.sample)
+        choices=dict(game='via-iwan',media='exit',ai='exit',udp='via-iwan')
+        data=dict(name='iwan0',policy=choices)
+        with self.assertRaises(ValueError):
+            act('split',data)
+        act('egress',dict(name='iwan0',kind='trojan',host='8.8.8.8',exit_port=443,
+                          sni='example.org',secret='private-landing'))
+        act('split',data)
+        act('edit',dict(self.sample,mtu='1340'))
+        self.assertEqual(act('state',{})['lines'][0]['policy'],choices)
+        before=self.s.config('iwan0')
+        rules=before['route']['rules']
+        self.assertEqual(rules[0]['action'],'sniff')
+        self.assertEqual(rules[-1]['network'],'udp')
+        self.assertEqual(rules[-5]['action'],'reject')
+        self.assertIn('netflix.com',rules[-3]['domain_suffix'])
+        self.assertEqual(before['route']['final'],'exit')
+        for bad in [dict(ai='direct'),dict(unknown='exit'),[]]:
+            with self.assertRaises(ValueError):
+                act('split',dict(data,policy=bad))
+        self.assertEqual(before,self.s.config('iwan0'))
+        act('egress',dict(name='iwan0',kind='direct'))
+        self.assertEqual(act('state',{})['lines'][0]['policy'],{})
+
+    def test_preset_login(self):
+        import login
+        from unittest.mock import Mock
+        params={k:v for k,v in self.sample.items() if k not in ('username','password','name')}
+        params['listen']='192.0.2.2'
+        site=Mock()
+        site.lstat.return_value=Mock(st_uid=0,st_mode=0o600,st_size=256)
+        site.is_symlink.return_value=False
+        site.read_text.return_value=json.dumps(params)
+        def request(path,data):
+            if path=='/api/start':
+                return {}
+            return self.s.act(path[5:],data)
+        ready=[dict(name='iwan0',ready=True,tunnel='active',proxy='active')]
+        with patch.object(login,'SITE',site),patch.object(login,'enable') as enable,patch.object(login,'addresses',return_value=[params['listen']]), \
+                patch.object(login,'state',side_effect=[[],ready]),patch.object(login,'request',side_effect=request), \
+                patch('builtins.input',return_value='test-account') as user, \
+                patch('getpass.getpass',return_value='test-password') as secret,patch('builtins.print') as output:
+            login.run()
+            enable.assert_called_once()
+            user.assert_called_once()
+            secret.assert_called_once()
+            self.assertNotIn('test-password',str(output.call_args_list))
+            self.assertIn('username=test-account',(self.root/'iwan0.conf').read_text())
     def test_parallel_nodes_and_mobile_rules(self):
         act=self.s.act
         act('create',self.sample)

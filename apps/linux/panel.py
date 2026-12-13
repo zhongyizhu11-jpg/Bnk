@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
 import gateway as g
-from subscriptions import FORMATS,inventory,export
+from subscriptions import FORMATS,inventory,export,BUSINESS
 
 LOCK=threading.RLock()
 
@@ -87,6 +87,39 @@ def set_exit(cfg,out,nodes):
         g.require(not any(n['server']==out['server'] for n in nodes),'不能使用本机作为落地')
     cfg['outbounds']=[base,out] if out else [base]
     cfg['route']['final']='exit' if out else 'via-iwan'
+
+
+CATEGORIES=dict(zip(('game','media','ai'),BUSINESS.values()))
+
+
+def policy(cfg):
+    choices={}
+    for rule in cfg['route']['rules']:
+        if rule.get('inbound')!='phone':
+            continue
+        for key,domains in CATEGORIES.items():
+            if rule.get('domain_suffix')==domains:
+                choices[key]=rule['outbound']
+        if rule.get('network')=='udp':
+            choices['udp']=rule['outbound']
+    return choices
+
+
+def split(cfg,choices):
+    g.require(isinstance(choices,dict) and set(choices)<=set(CATEGORIES)|{'udp'}
+              and all(v in ('via-iwan','exit') for v in choices.values()),'无效分流选择')
+    rules=cfg['route']['rules']
+    rules[:]=[r for r in rules if r.get('inbound')!='phone']
+    if not choices:
+        return
+    g.require(cfg['route']['final']=='exit','请先设置落地')
+    if any(k in choices for k in CATEGORIES):
+        rules.insert(0,dict(inbound='phone',action='sniff',timeout='300ms'))
+    for key,domains in CATEGORIES.items():
+        if key in choices:
+            rules.append(dict(inbound='phone',domain_suffix=domains,action='route',outbound=choices[key]))
+    if 'udp' in choices:
+        rules.append(dict(inbound='phone',network='udp',action='route',outbound=choices['udp']))
 
 
 def dedicated(cfg,port=None,password=None):
@@ -164,7 +197,7 @@ class Store:
         data.update(self.profiles().get(name,{}))
         data['extra_port']=cfg['inbounds'][1]['listen_port'] if len(cfg['inbounds'])>1 else ''
         ips=g.tunnel_ips(name)
-        data.update(name=name,public=node['server'],listen_port=node['port'],listen=cfg['inbounds'][0]['listen'],
+        data.update(policy=policy(cfg),name=name,public=node['server'],listen_port=node['port'],listen=cfg['inbounds'][0]['listen'],
                     ips=ips,ready=bool(ips),tunnel=status(name,'tunnel'),proxy=status(name,'proxy'),
                     egress=cfg['outbounds'][-1]['type'],traffic=counters(name))
         return data
@@ -200,7 +233,7 @@ class Store:
             for kind in order:
                 g.require(service(name,kind,op).returncode==0,'服务操作失败，请检查 systemd 状态')
             return {}
-        g.require(op in ('create','edit','delete','rekey','account','egress','dedicated'),'未知操作')
+        g.require(op in ('create','edit','delete','rekey','account','egress','dedicated','split'),'未知操作')
         g.require((old is None)==(op=='create'),'线路不存在或重名')
         g.require(all(status(name,k) in ('inactive','failed') for k in ('proxy','tunnel')),
                   '请先停止线路并确认 systemd 状态')
@@ -213,6 +246,10 @@ class Store:
             nodes.remove(old)
             profiles.pop(name,None)
             changes={cf:None,jf:None,'profiles.json':json.dumps(profiles)}
+        elif op=='split':
+            cfg=self.config(name)
+            split(cfg,data['policy'])
+            changes={jf:json.dumps(cfg,indent=2)}
         elif op=='dedicated':
             cfg=self.config(name)
             raw=data['extra_port']
@@ -229,6 +266,7 @@ class Store:
             out=make_exit(data)
             set_exit(cfg,out,nodes)
             if not out:
+                split(cfg,{})
                 dedicated(cfg)
             profiles.get(name,{}).pop('landing',None)
             changes={jf:json.dumps(cfg,indent=2)}
@@ -270,6 +308,7 @@ class Store:
                     g.require(out['server']!=public,'本机地址与已有落地冲突')
                     if item==node:
                         set_exit(cfg,out,nodes)
+                        split(cfg,policy(saved))
                         for extra in saved['inbounds'][1:]:
                             dedicated(cfg,extra['listen_port'],extra['password'])
             changes={cf:g.line(params),jf:json.dumps(cfg,indent=2)}

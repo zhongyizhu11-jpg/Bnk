@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Debian 12+ / Ubuntu 22.04+, fresh systemd host.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")"
+fail(){ echo "$*" >&2; exit 1; }
+case "$(uname -m)" in
+ x86_64) arch=amd64; digest=7c103cb2f9a7dc54cb82962043596718ed27989a478d6405f0939a9b775f889f ;;
+ aarch64) arch=arm64; digest=fbdafe76b417ef96abea90d450859db9eb97f411abdf9be7cd7204695892c8f7 ;;
+ *) fail "仅支持 amd64 / arm64" ;;
+esac
+mode=${1:-install}
+if [[ $mode != --check ]]; then
+  [[ $mode == install ]] || fail "仅支持 install 或 --check"
+  [[ $EUID == 0 && -t 0 ]] || fail "请在 VPS 交互终端用 sudo 运行"
+  [[ -c /dev/net/tun && -d /run/systemd/system ]] || fail "需要 systemd 和 TUN"
+  if [[ -x /usr/local/sbin/iwan-login && -f /usr/local/lib/iwan-gateway/login.py ]]; then
+    exec /usr/local/sbin/iwan-login
+  fi
+  for p in /etc/iwan-gateway /usr/local/lib/iwan-gateway /usr/local/sbin/iwan-login /etc/systemd/system/iwan-{tunnel@,proxy@,panel}.service; do
+    [[ ! -e $p && ! -L $p ]] || fail "发现已有安装 $p，已停止以保护原配置。请按 README 升级。"
+  done
+  command -v apt-get >/dev/null || fail "需要 Debian 或 Ubuntu"
+  export DEBIAN_FRONTEND=noninteractive
+  umask 022
+  apt-get update
+  apt-get install -y --no-install-recommends python3 iproute2 ca-certificates curl tar gzip
+  umask 077
+  python3 -I -c 'import sys;sys.exit(sys.version_info < (3,10))' || fail "需要 Python 3.10+"
+fi
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+fetch(){ curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 150 "$1" -o "$2"; }
+fetch "https://github.com/SagerNet/sing-box/releases/download/v1.12.12/sing-box-1.12.12-linux-$arch.tar.gz" "$tmp/core.tgz"
+echo "$digest  $tmp/core.tgz" | sha256sum -c -
+tar -xzf "$tmp/core.tgz" -C "$tmp" --strip-components=1 "sing-box-1.12.12-linux-$arch/sing-box"
+fetch 'https://download.panabit.com:9443/json/index.php?r=ecool&action=download&file_md5=a63885d259281cec694eb01e477e319a' "$tmp/client.zip"
+python3 -I gateway.py extract "$tmp/client.zip" "$tmp/sdwand"
+if [[ $mode == --check ]]; then
+  echo "两个安装包均已校验，未安装或启动服务。"
+  exit 0
+fi
+core=/usr/local/bin/sing-box
+if [[ -e $core || -L $core ]]; then
+  cmp -s "$tmp/sing-box" "$core" || fail "已有不同版本 sing-box，未覆盖。请使用手动安装流程。"
+else
+  install -D -m 755 "$tmp/sing-box" "$core"
+fi
+bash install.sh "$tmp/client.zip"
+bash install-panel.sh
+systemctl enable --now iwan-panel
+echo "管理服务仅监听本机。再次登录请执行 sudo /usr/local/sbin/iwan-login"
+# Keep EXIT cleanup active.
+/usr/local/sbin/iwan-login

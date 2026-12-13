@@ -42,6 +42,7 @@ fieldset{border:0;min-width:0;padding:0;margin:12px 0}*{box-sizing:border-box}bo
 <p class="notice" id="formError" hidden></p><button class="primary">校验并保存</button></form></dialog>
 <dialog id="settings"><form id="options" autocomplete="off">
 <div class="flex"><h2 id="heading"></h2><button class="push" type="button" id="cancel">关闭</button></div>
+<fieldset id="splitFields" class="grid"></fieldset>
 <fieldset id="labelsFields" class="grid">
 <label>专线名称<input name="label" maxlength="32" placeholder="默认显示专线和接口名"></label>
 <label>落地名称<input name="landing" maxlength="32" placeholder="默认显示落地"></label>
@@ -112,26 +113,37 @@ $('kind').onchange=()=>{
 }
 $('cancel').onclick=()=>$('settings').close()
 $('settings').onclose=()=>$('options').reset()
+const services={game:'游戏域名',media:'流媒体域名',ai:'AI 服务域名',udp:'其余 UDP'}
+for(const [key,title] of Object.entries(services)){
+ const label=document.createElement('label'),select=document.createElement('select')
+ label.textContent=title;select.name=key
+ for(const [value,text] of [['','不设置'],['via-iwan','专线直出'],['exit','经落地']])select.add(new Option(text,value))
+ label.append(select);$('splitFields').append(label)
+}
 function options(line,op){
  const form=$('options')
  form.reset()
- const titles={account:'更换专线账号',egress:'设置落地',labels:'订阅名称',dedicated:'增加专线直出'}
+ const titles={split:'VPS 分流',account:'更换专线账号',egress:'设置落地',labels:'订阅名称',dedicated:'增加专线直出'}
  $('heading').textContent=titles[op]+' · '+line.name
- for(const k of ['account','labels','dedicated'])toggle($(k+'Fields'),op!==k)
+ for(const k of ['account','labels','dedicated','split'])toggle($(k+'Fields'),op!==k)
+ for(const key of Object.keys(services))form.elements.namedItem(key).value=line.policy[key]||''
  toggle($('exitFields'),op!=='egress')
  for(const k of ['label','landing','extra_port'])form.elements.namedItem(k).value=line[k]||''
  form.elements.namedItem('landing').disabled=line.egress==='direct'
  $('kind').value=line.egress;$('kind').onchange()
  $('instructions').textContent={
+ split:'只作用于主端口，影响所有客户端。先匹配已设置的域名，再匹配 UDP，剩余经落地。直出绕过本机落地，仍走派网。无法识别域名的连接不匹配域名规则。全部选不设置可关闭。',
  account:'沿用已有入口和路径。保存后需启动线路验证账号，不会从后台拉取新线路。',
- egress:'切回派网选路会移除附加直出端口。更换落地后请重新设置落地名称。',
+ egress:'切回派网选路会移除附加直出端口和 VPS 分流。更换落地后请重新设置落地名称。',
  labels:'业务分流订阅使用此名称。支持中文、英文、数字、空格和 _ . - 。更名后请更新订阅并检查策略选择。',
  dedicated:'为同一专线增加独立密码的 SS 入口，跳过本机落地，仍由派网选路。仅业务分流订阅提供此节点。请先限制防火墙来源，再开放对应 TCP 和 UDP 端口。'
  }[op]
  $('optionsError').hidden=true
  form.onsubmit=async e=>{
  e.preventDefault()
- try{await api(op,{name:line.name,...Object.fromEntries(new FormData(form))});$('settings').close();tell(op==='labels'?'名称已保存，请更新业务分流订阅':'已保存，请启动线路验证');await refresh()}
+ const values=Object.fromEntries(new FormData(form))
+ const payload=op==='split'?{policy:Object.fromEntries(Object.entries(values).filter(([k,v])=>k in services&&v))}:values
+ try{await api(op,{name:line.name,...payload});$('settings').close();tell(op==='labels'?'名称已保存，请更新业务分流订阅':'已保存，请启动线路验证');await refresh()}
  catch(err){$('optionsError').hidden=false;$('optionsError').textContent=err.message}
  }
  $('settings').showModal()
@@ -149,13 +161,14 @@ function render(){
  const badge=el.querySelector('.badge');badge.textContent=line.ready?'接口就绪':'接口未就绪';badge.classList.toggle('ok',line.ready)
  el.querySelector('p').textContent='代理入口 '+(line.public.includes(':')?'['+line.public+']':line.public)+':'+line.listen_port+'　隧道 IPv4 '+(line.ips.join('、')||'—')+'　隧道 '+units[line.tunnel]+' · 代理进程 '+units[line.proxy]
  el.querySelector('small').textContent='接收 '+bytes(line.traffic[0])+'　发送 '+bytes(line.traffic[1])+'　MTU '+line.mtu+'　出口配置 · '+exits[line.egress]+(line.landing?' · '+line.landing:'')+(line.extra_port?'　直出端口 '+line.extra_port:'')
- for(const [op,title] of [['start','启动'],['stop','停止'],['edit','编辑'],['account','账号'],['labels','订阅名称'],['dedicated','直出端口'],['egress','落地'],['rekey','更换代理密码'],['delete','删除']]){
- if(op==='dedicated'&&line.egress==='direct')continue
+ if(Object.keys(line.policy).length)el.querySelector('small').textContent+='　VPS 分流 · '+Object.entries(line.policy).map(([k,v])=>services[k]+(v==='exit'?'经落地':'直出')).join('、')
+ for(const [op,title] of [['start','启动'],['stop','停止'],['edit','编辑'],['account','账号'],['labels','订阅名称'],['split','VPS 分流'],['dedicated','直出端口'],['egress','落地'],['rekey','更换代理密码'],['delete','删除']]){
+ if(['split','dedicated'].includes(op)&&line.egress==='direct')continue
  const b=document.createElement('button');b.textContent=title
  if(op==='delete')b.className='red'
  b.onclick=async()=>{if(op==='edit')return showForm(line)
  if(op==='labels')return options(line,op)
- if(['account','egress','dedicated'].includes(op)){
+ if(['account','egress','dedicated','split'].includes(op)){
  if(![line.tunnel,line.proxy].every(x=>['inactive','failed'].includes(x)))return tell('请先停止线路并刷新状态')
  return options(line,op)
  }

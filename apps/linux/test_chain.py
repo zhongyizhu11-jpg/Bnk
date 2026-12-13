@@ -31,6 +31,12 @@ class Loopback(unittest.TestCase):
         self.fail('sing-box did not listen')
 
     def test_tcp_udp_and_no_bypass(self):
+        self.exercise(False)
+
+    def test_one_node_udp_split(self):
+        self.exercise(True)
+
+    def exercise(self,split):
         self.tmp=tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         # Reserve both transports until ports are assigned.
@@ -59,6 +65,8 @@ class Loopback(unittest.TestCase):
         panel.set_exit(cfg,dict(type='shadowsocks',tag='exit',server=LOCAL,server_port=exit_port,
                                method=method,password=key,detour='via-iwan'),[])
         panel.dedicated(cfg,extra)
+        if split:
+            panel.split(cfg,{'udp':'via-iwan'})
         self.start_core(cfg,entry)
         local=dict(type='direct',listen=LOCAL,listen_port=client,override_address=LOCAL,override_port=target)
         upstream=dict(type='shadowsocks',server=LOCAL,server_port=entry,method=method,password=node['password'])
@@ -93,7 +101,7 @@ class Loopback(unittest.TestCase):
             with socket.socket(type=socket.SOCK_DGRAM) as u:
                 u.settimeout(3)
                 u.sendto(b'probe',(LOCAL,client))
-                if healthy:
+                if healthy or split:
                     msg,peer=udp.recvfrom(64)
                     self.assertEqual(msg,b'probe')
                     udp.sendto(b'reply',peer)

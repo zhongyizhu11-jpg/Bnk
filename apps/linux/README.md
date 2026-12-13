@@ -1,6 +1,32 @@
 # Linux 网关开发版
 适用于支持 systemd（建议 252 以上）、glibc、TUN 的 x86-64 或 ARM64 VPS，建议 Debian 12。使用派网授权隧道的前提是服务商允许云机及相应流量转发。未在真实派网账号或 Stash 真机测试。请先用单条线路。可选本机管理面板，暂无自动获取线路列表及 SSO。仅有 Windows 客户端的登录密码和线路名称时，请向运营方确认 Linux 拨号参数是否相同。
 
+## 新 VPS 单文件安装
+
+适用空白 Debian 12+ 或 Ubuntu 22.04+，需要 systemd、可用 TUN 和 root，支持 amd64/arm64。在可信电脑从 GitHub Actions 的 linux-gateway 构建产物取得 iwan-install.sh，或在本目录执行 bash bundle.sh > iwan-install.sh 。把文件上传至 VPS，在文件所在目录执行：
+
+```bash
+sudo bash iwan-install.sh
+```
+
+脚本安装依赖并校验派网客户端和 sing-box 1.12.12 的固定 SHA-256，启用仅本机可用的面板。可先用 bash iwan-install.sh --check 仅下载校验。安装不改防火墙或默认路由。SS 默认端口 8388，输入账号前请在安全组和主机防火墙限制可访问的来源，按需允许 TCP、UDP。不要暴露面板端口。脚本不会自动配置 HTTPS 订阅。再次运行使用已安装的登录工具，不用于升级。旧版先停止面板再按下文升级。
+
+首次登录使用 iwan0。可预先在 VPS 准备 root 所有、权限 0600 的 /etc/iwan-site.json，下面仅为字段示例。实际参数须由运营方提供，勿套用示例。不要在预设写入账号密码。
+
+```json
+{"server":"192.0.2.1","port":8000,"mtu":1400,"srlinks":100,"encrypt":1,"listen":"192.0.2.10","public":"203.0.113.10","listen_port":8388}
+```
+
+server、port、mtu、srlinks、encrypt 必需，srpassword 按需。仅有一张可用本地 IPv4 地址时可省略 listen。公网直连主机可省略 public，云 NAT 需填实际公网地址。账号密码仅交给本机面板和安装的派网核心。公开 [配置指南](https://github.com/Panabit-Software/SD-WAN/blob/main/README_CN.md) 需要对端和端口，当前固定版本附带的 Linux 说明另要求 SR 路径标签。尚无已验证的账号查线路接口。
+
+无预设时按提示首次输入入口参数，或在入口 IP 处回车暂不登录。后续执行 sudo /usr/local/sbin/iwan-login 。已存在的 iwan0 沿用原配置，需要换账号请先停止线路。账号保存后会启动两个服务，检测到服务活动和接口 IPv4 后设置开机启动。此检测不能代替真实认证和转发测试。超时后可能仍在重试，停止可用 sudo systemctl stop iwan-proxy@iwan0 iwan-tunnel@iwan0 。登录失败不会恢复旧账号。密码明文保存在 root 专用配置内。不要把配置或订阅提交到公开仓库。
+
+## 单节点 VPS 分流
+
+停止线路，配置落地，再点「VPS 分流」。可对游戏、流媒体、AI 域名和其余 UDP 分别指定派网直出或经落地。只作用于该线路主端口，所有订阅类型都会受影响，包括手机上标为链式代理的主端口。附加直出端口不受影响。若要求所有请求经过落地，请保持服务端分流关闭。
+
+默认不启用。设置域名项后核心尝试识别域名，沿用加密解析及私网拒绝规则，先匹配已设置的域名后缀，再匹配 UDP，未匹配流量经落地。域名不可见时可能只匹配 UDP 或默认规则。没有自动回退到 VPS 公网。当前只能选同一专线和一个追加落地，不能跨隧道或同时指定多个海外落地。切回派网选路会清除分流规则。更换落地时保留分流选择。保存后重新启动验证。
+
 ## 运行前
 需要 Python 3.10+、iproute2、curl、systemd、/dev/net/tun，以及安装在 /usr/local/bin/sing-box 的 sing-box（本地配置校验使用 1.12.12 及工程固定提交）。请从 https://sing-box.sagernet.org/installation/ 获取。请保留 VPS 控制台和 SSH 恢复入口，先备份现有网络配置。未授权时不要代他人转发流量。
 

@@ -20,6 +20,9 @@ jobs:
         run: |
           bash -n install.sh
           bash -n install-panel.sh
+          bash -n oneclick.sh
+          bash bundle.sh > "$RUNNER_TEMP/iwan-install.sh"
+          bash -n "$RUNNER_TEMP/iwan-install.sh"
           curl -fsSL https://github.com/SagerNet/sing-box/releases/download/v1.12.12/sing-box-1.12.12-linux-amd64.tar.gz -o "$RUNNER_TEMP/sb.tar.gz"
           echo "7c103cb2f9a7dc54cb82962043596718ed27989a478d6405f0939a9b775f889f  $RUNNER_TEMP/sb.tar.gz" | sha256sum -c
           tar xzf "$RUNNER_TEMP/sb.tar.gz" -C "$RUNNER_TEMP"
@@ -37,4 +40,6 @@ jobs:
       - uses: actions/upload-artifact@v6
         with:
           name: linux-gateway
-          path: ${{ runner.temp }}/iwan-linux-gateway.tar.gz
+          path: |
+            ${{ runner.temp }}/iwan-linux-gateway.tar.gz
+            ${{ runner.temp }}/iwan-install.sh
