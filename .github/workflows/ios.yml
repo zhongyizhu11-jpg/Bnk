@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+    paths-ignore: ['core/**', 'docs/**', '.github/workflows/core.yml', '.github/workflows/ios.yml', '*.md']
 permissions:
   contents: read
 concurrency:

@@ -1,0 +1,25 @@
+name: Shared core
+on:
+  push:
+    paths: ['core/**', '.github/workflows/core.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+          cache: false
+      - run: go vet ./... && go test -race ./...
+      - run: CGO_ENABLED=0 GOOS=ios GOARCH=arm64 go build ./...
+      - run: CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build ./...
