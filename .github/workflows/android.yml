@@ -1,0 +1,62 @@
+name: Android gateway
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['apps/android/**', '.github/workflows/android.yml']
+permissions:
+  contents: read
+jobs:
+  arm64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: SagerNet/sing-box-for-android
+          ref: 7dbe9f8fb0814182c071e1f2039a3842f85250c4
+          path: sing-box-for-android
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: SagerNet/sing-box
+          ref: 54ed58499d7063136ed52dabf87d179d252425d0
+          path: sing-box
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: actions/setup-go@v6
+        with:
+          go-version: 1.25.3
+          cache-dependency-path: sing-box/go.sum
+      - uses: actions/cache@v5
+        id: aar
+        with:
+          path: sing-box-for-android/app/libs/libbox.aar
+          key: android-arm64-54ed58499d7063136ed52dabf87d179d252425d0-v1
+      - name: Compile upstream libbox
+        if: steps.aar.outputs.cache-hit != 'true'
+        working-directory: sing-box
+        run: |
+          go install github.com/sagernet/gomobile/cmd/gomobile@v0.1.8
+          go install github.com/sagernet/gomobile/cmd/gobind@v0.1.8
+          mkdir -p ../sing-box-for-android/app/libs
+          go run ./cmd/internal/build_libbox -target android -platform android/arm64
+      - name: Build arm64 without signing material
+        working-directory: sing-box-for-android
+        run: |
+          python3 ../apps/android/prepare.py
+          ./gradlew --no-daemon --max-workers=3 :app:assembleOtherRelease
+          apk=$(find app/build/outputs/apk/other/release -name '*.apk' -print -quit)
+          unzip -Z1 "$apk" | grep '^lib/arm64-v8a/libbox.so$'
+          cp "$apk" ../iwan-android-unsigned.apk
+      - uses: actions/upload-artifact@v6
+        with:
+          name: android-arm64-unsigned
+          path: iwan-android-unsigned.apk
+          if-no-files-found: error
