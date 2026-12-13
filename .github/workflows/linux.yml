@@ -39,8 +39,19 @@ jobs:
         run: |
           set -euo pipefail
           # Blank IP cancels setup before collecting credentials or starting a tunnel.
+          python3 -m pip install pexpect==4.9.0
           for trial in 1 2; do
-            printf '\n' | timeout 240 script -qec "sudo bash '$RUNNER_TEMP/iwan-install.sh'" /dev/null
+            python3 - <<'PYTEST'
+          import os, pexpect, sys
+          child = pexpect.spawn("sudo", ["bash", os.environ["RUNNER_TEMP"] + "/iwan-install.sh"],
+                                encoding="utf-8", timeout=170)
+          child.logfile_read = sys.stdout
+          child.expect_exact("派网入口 IP：")
+          child.sendline("")
+          child.expect(pexpect.EOF, timeout=15)
+          child.close()
+          assert child.exitstatus == 0
+          PYTEST
             sudo systemctl is-active --quiet iwan-panel
             sudo test -S /etc/iwan-gateway/admin.sock
             sudo test ! -e /etc/iwan-gateway/iwan0.conf
