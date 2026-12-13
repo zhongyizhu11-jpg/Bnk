@@ -1,0 +1,37 @@
+name: Android signed package check
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify distributed APK
+        run: |
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/zhongyizhu11-jpg/Bnk/a004a0b673218abb92040de6b690d83ac07ef53e/dist/iwan-android-arm64.apk -o gateway.apk
+          echo 'd0f1b0a15b2ed70e23e6b2702e35c54256b12d14fae50debd1146f56d133f8db  gateway.apk' | sha256sum -c
+          "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)" verify --verbose gateway.apk
+      - name: Install and import a local test profile
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          sudo setfacl -m "u:$USER:rw" /dev/kvm
+          image='system-images;android-30;google_apis;x86_64'
+          sdkmanager "$image" > /tmp/sdk.out
+          echo no | avdmanager create avd -n iwan -k "$image" --force
+          emulator -avd iwan -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none > /tmp/emu.log 2>&1 &
+          trap 'adb emu kill || true' EXIT
+          timeout 220 adb wait-for-device || { tail /tmp/emu.log; exit 1; }
+          for n in {1..120}; do
+            if adb shell getprop sys.boot_completed | grep -q 1; then break; fi
+            sleep 2
+          done
+          adb shell getprop ro.product.cpu.abilist
+          adb shell input keyevent 82
+          adb install gateway.apk
+          python3 -B tests/android/import.py
+          adb install -r gateway.apk

@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths-ignore: ['apps/android/**', '.github/workflows/android.yml', 'apps/linux/**', '.github/workflows/linux.yml', 'tests/rules/loopback.py', 'Signing/**', '.github/workflows/signing.yml', 'core/**', 'docs/**', '.github/workflows/core.yml', '.github/workflows/ios.yml', '*.md']
+    paths-ignore: ['tests/android/**', '.github/workflows/apk-check.yml', 'apps/android/**', '.github/workflows/android.yml', 'apps/linux/**', '.github/workflows/linux.yml', 'tests/rules/loopback.py', 'Signing/**', '.github/workflows/signing.yml', 'core/**', 'docs/**', '.github/workflows/core.yml', '.github/workflows/ios.yml', '*.md']
 permissions:
   contents: read
 concurrency:
