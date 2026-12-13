@@ -27,6 +27,7 @@ jobs:
           python3 -m pip install PyYAML==6.0.3
           python3 -B test_gateway.py
           python3 -B test_panel.py
+          python3 -B test_chain.py
           mkdir -p "$RUNNER_TEMP/units"
           sed 's@/usr/local/lib/iwan-gateway/sdwand@/usr/bin/true@' iwan-tunnel@.service > "$RUNNER_TEMP/units/iwan-tunnel@.service"
           cp iwan-panel.service iwan-proxy@.service "$RUNNER_TEMP/units/"

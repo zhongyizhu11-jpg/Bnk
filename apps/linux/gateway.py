@@ -138,14 +138,20 @@ def extract(archive, dst, arch):
             os.fchmod(f.fileno(),0o700)
 
 
-def ready(name):
+def tunnel_ips(name):
     try:
         info=json.loads(subprocess.check_output(['ip','-j','addr','show','dev',name],
                                                  stderr=subprocess.DEVNULL,timeout=4))[0]
-        return ('UP' in info['flags'] and 'POINTOPOINT' in info['flags'] and
-                any(a['scope']=='global' and a['family']=='inet' for a in info['addr_info']))
-    except (subprocess.SubprocessError, OSError, ValueError, KeyError,IndexError):
-        return False
+        if 'UP' in info['flags'] and 'POINTOPOINT' in info['flags']:
+            return [str(ipaddress.IPv4Address(a['local'])) for a in info['addr_info']
+                    if a['scope']=='global' and a['family']=='inet']
+    except (subprocess.SubprocessError, OSError, ValueError, KeyError,IndexError,TypeError):
+        pass
+    return []
+
+
+def ready(name):
+    return bool(tunnel_ips(name))
 
 
 def serve(name, binary):

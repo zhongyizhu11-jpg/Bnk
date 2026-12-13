@@ -12,6 +12,7 @@ if systemctl is-active --quiet iwan-panel; then
   echo "升级前请先停止管理面板，不影响现有隧道"
   exit 1
 fi
+install -m 755 gateway.py /usr/local/lib/iwan-gateway/gateway.py
 install -m 644 panel.py panel.html subscriptions.py /usr/local/lib/iwan-gateway/
 install -m 644 iwan-panel.service /etc/systemd/system/
 systemctl daemon-reload

@@ -50,6 +50,45 @@ def counters(name):
         return [None,None]
 
 
+def make_exit(data):
+    kind=data['kind']
+    if kind=='direct':
+        return None
+    g.require(kind in ('shadowsocks','trojan','vless'),'不支持的落地类型')
+    host=g.ip(data['host'])
+    addr=ipaddress.ip_address(host)
+    g.require(addr.is_global and not addr.is_reserved and not addr.is_loopback
+              and not addr.is_link_local and not getattr(addr,'ipv4_mapped',None),'需要公网 IP')
+    out=dict(tag='exit',type=kind,server=host,server_port=g.number(data['exit_port'],1,65535),
+             detour='via-iwan')
+    secret=g.field(data['secret'])
+    if kind=='shadowsocks':
+        g.require(data['method'] in ('aes-128-gcm','aes-256-gcm','chacha20-ietf-poly1305'),'加密方式错误')
+        out.update(method=data['method'],password=secret)
+    else:
+        domain=data['sni'].lower()
+        g.require(len(domain)<=253 and '.' in domain and all(
+            re.fullmatch('[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?',part)
+            for part in domain.split('.')),'证书域名错误')
+        out['tls']=dict(enabled=True,server_name=domain,insecure=False)
+        if kind=='vless':
+            import uuid
+            out['uuid']=str(uuid.UUID(secret))
+        else:
+            out['password']=secret
+    return out
+
+
+def set_exit(cfg,out,nodes):
+    base=cfg['outbounds'][0]
+    g.require(base['tag']=='via-iwan' and base['type']=='direct' and base.get('bind_interface'),
+              '缺少专线出口')
+    if out:
+        g.require(not any(n['server']==out['server'] for n in nodes),'不能使用本机作为落地')
+    cfg['outbounds']=[base,out] if out else [base]
+    cfg['route']['final']='exit' if out else 'via-iwan'
+
+
 class Store:
     def __init__(self,root,binary):
         self.root,self.binary=root,binary
@@ -98,9 +137,10 @@ class Store:
         fields=dict(s.split('=',1) for s in (self.root/(name+'.conf')).read_text().splitlines() if '=' in s)
         data={k:fields[k] for k in ('port','server','mtu','encrypt','srlinks')}
         cfg=json.loads((self.root/(name+'.json')).read_text())
+        ips=g.tunnel_ips(name)
         data.update(name=name,public=node['server'],listen_port=node['port'],listen=cfg['inbounds'][0]['listen'],
-                    ready=g.ready(name),tunnel=status(name,'tunnel'),proxy=status(name,'proxy'),
-                    traffic=counters(name))
+                    ips=ips,ready=bool(ips),tunnel=status(name,'tunnel'),proxy=status(name,'proxy'),
+                    egress=cfg['outbounds'][-1]['type'],traffic=counters(name))
         return data
 
     def act(self,op,data):
@@ -125,7 +165,7 @@ class Store:
             for kind in order:
                 g.require(service(name,kind,op).returncode==0,'服务操作失败，请检查 systemd 状态')
             return {}
-        g.require(op in ('create','edit','delete','rekey'),'未知操作')
+        g.require(op in ('create','edit','delete','rekey','account','egress'),'未知操作')
         g.require((old is None)==(op=='create'),'线路不存在或重名')
         g.require(all(status(name,k) in ('inactive','failed') for k in ('proxy','tunnel')),
                   '请先停止线路并确认 systemd 状态')
@@ -137,6 +177,14 @@ class Store:
                           '请先取消服务开机启动')
             nodes.remove(old)
             changes={cf:None,jf:None}
+        elif op=='account':
+            fields=dict(s.split('=',1) for s in (self.root/cf).read_text().splitlines() if '=' in s)
+            fields.update(name=name,username=data['username'],password=data['password'])
+            changes={cf:g.line(fields)}
+        elif op=='egress':
+            cfg=json.loads((self.root/jf).read_text())
+            set_exit(cfg,make_exit(data),nodes)
+            changes={jf:json.dumps(cfg,indent=2)}
         elif op=='rekey':
             cfg=json.loads((self.root/jf).read_text())
             cfg['inbounds'][0]['password']=old['password']=secrets.token_urlsafe(32)
@@ -164,6 +212,15 @@ class Store:
             else:
                 g.require(len(nodes)<32,'最多 32 条线路')
                 nodes.append(node)
+            for item in nodes:
+                if item==node and not old:
+                    continue
+                saved=json.loads((self.root/(item['name']+'.json')).read_text())
+                if saved['route']['final']=='exit':
+                    out=saved['outbounds'][-1]
+                    g.require(out['server']!=public,'本机地址与已有落地冲突')
+                    if item==node:
+                        set_exit(cfg,out,nodes)
             changes={cf:g.line(params),jf:json.dumps(cfg,indent=2)}
         if changes.get(jf):
             with tempfile.TemporaryDirectory(dir=self.root) as d:

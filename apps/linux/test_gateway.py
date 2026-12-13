@@ -49,9 +49,10 @@ class Gateway(unittest.TestCase):
             self.assertFalse(self.dest.exists())
 
     def test_interface(self):
-        result=[dict(flags=['UP','POINTOPOINT'],addr_info=[dict(scope='global',family='inet')])]
+        result=[dict(flags=['UP','POINTOPOINT'],addr_info=[dict(scope='global',family='inet',local='192.0.2.7')])]
         with patch.object(g.subprocess,'check_output',return_value=json.dumps(result)):
             self.assertTrue(g.ready('iwan0'))
+            self.assertEqual(g.tunnel_ips('iwan0'),['192.0.2.7'])
         self.assertFalse(g.ready('nonexistent0'))
 
     def test_stop_and_resume(self):

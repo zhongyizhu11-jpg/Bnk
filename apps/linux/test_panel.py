@@ -15,6 +15,56 @@ from test_gateway import SAMPLE, ALT
 
 
 class Panel(unittest.TestCase):
+    def test_chain_and_account(self):
+        self.s.act('create',dict(self.sample,srpassword='keep-this'))
+        node=inventory(self.root)[0]
+        cfg=self.root/'iwan0.json'
+        def read():
+            return json.loads(cfg.read_text())
+        req=dict(name='iwan0',host='8.8.8.8',exit_port=443,method='aes-256-gcm',
+                 sni='example.org',secret='782fbf2c-cc5c-4b16-a280-b8f152559855')
+        for kind in ('trojan','vless','shadowsocks'):
+            self.s.act('egress',dict(req,kind=kind))
+            data=read()
+            self.assertEqual(data['route']['final'],'exit')
+            base,out=data['outbounds']
+            self.assertEqual(base['bind_interface'],'iwan0')
+            self.assertEqual(out['detour'],base['tag'])
+            self.assertEqual(out['type'],kind)
+            if kind!='shadowsocks':
+                self.assertFalse(out['tls']['insecure'])
+            self.assertEqual(cfg.stat().st_mode&0o777,0o600)
+        self.s.act('edit',dict(self.sample,mtu='1380'))
+        self.assertEqual(read()['outbounds'][-1],out)
+        self.assertEqual(self.call('/api/account',dict(name='iwan0',username='new-user',
+                         password='new-password',server='10.0.0.1'))[0],200)
+        conf=(self.root/'iwan0.conf').read_text()
+        for value in ('new-user','new-password','keep-this',self.sample['server']):
+            self.assertIn(value,conf)
+        self.assertEqual(inventory(self.root)[0],node)
+        for payload in [self.call('/api/state',{})[1]]+[self.call('/download/'+f)[1] for f in FORMATS]:
+            for value in ('new-user','new-password','keep-this',req['secret'],req['host']):
+                self.assertNotIn(value,payload)
+        self.s.act('rekey',req)
+        self.assertEqual(read()['outbounds'][-1],out)
+        self.s.act('egress',dict(name='iwan0',kind='direct'))
+        self.assertEqual(read()['outbounds'],[base])
+        self.assertEqual(read()['route']['final'],'via-iwan')
+        self.assertNotIn(req['secret'],cfg.read_text())
+
+    def test_invalid_exit(self):
+        self.s.act('create',dict(self.sample,public='8.8.4.4'))
+        cfg=self.root/'iwan0.json'
+        before=cfg.read_bytes()
+        req=dict(name='iwan0',kind='trojan',host='8.8.8.8',exit_port=443,
+                 sni='example.org',secret='sample')
+        for override in [dict(host=h) for h in ('::1','127.0.0.1','8.8.4.4','10.0.0.1','169.254.169.254')]+[
+                dict(kind='vless'),dict(kind='unknown'),dict(sni=''),dict(exit_port=0)]:
+            self.assertEqual(self.call('/api/egress',dict(req,**override))[0],400)
+        with patch('panel.status',return_value='active'):
+            self.assertEqual(self.call('/api/egress',req)[0],400)
+        self.assertEqual(cfg.read_bytes(),before)
+
     def setUp(self):
         tmp=tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

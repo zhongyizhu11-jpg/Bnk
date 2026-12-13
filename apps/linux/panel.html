@@ -2,7 +2,7 @@
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>iWAN · 网关管理</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#f2f5f9;color:#192b43;font:15px/1.6 system-ui,-apple-system,sans-serif}header{background:#102439;color:white}header>div,main{width:min(1120px,93%);margin:auto}header>div,.flex,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header>div{height:76px}.logo{font-size:23px;letter-spacing:-1px}.logo:before{display:inline-block;content:'';vertical-align:-2px;width:19px;height:19px;border:4px solid #4cd8c1;transform:rotate(45deg);border-radius:7px;margin-right:13px}header small{color:#afc2d3}main{padding:30px 0}.push{margin-left:auto}nav{border-bottom:1px solid #d6e0eb;margin-bottom:24px}button,input,select{font:inherit;border:1px solid #d1dbe6;border-radius:8px;padding:9px 14px;background:white;color:inherit;max-width:100%}button{cursor:pointer;font-weight:550}button:hover{filter:brightness(.95)}button:disabled{opacity:.5;cursor:default}button.primary{background:#076b62;color:white;border-color:#076b62}button.red{color:#ac3938}nav button,header button{border:0;background:none}nav button{border-bottom:3px solid transparent;border-radius:0;padding:12px}nav .active{color:#08685d;border-color:#08796f}h1,h2,h3,p{margin:0 0 10px}h1{font-size:25px}h2{font-size:19px}small,.muted{color:#60738a;font-size:13px}.card,dialog{background:white;border:1px solid #e0e7ef;border-radius:15px;padding:22px;box-shadow:0 3px 12px #293e5505}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:18px 0 24px}.stats strong{font-size:26px;display:block;font-variant-numeric:tabular-nums}.stats .card:nth-child(2){background:#e1f5f0;color:#09675c}.badge{display:inline-block;font-size:12px;padding:4px 10px;border-radius:12px;background:#eef1f5;color:#56677a}.ok{background:#d8f5e9;color:#06685c}.row{margin:12px 0}.row h3{margin:0}.row button{font-size:13px;padding:6px 10px}.row p{overflow-wrap:anywhere;margin-top:12px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:14px 0}label{font-size:13px;color:#425773;display:block;min-width:0}input,select{display:block;width:100%;font-size:15px;color:#192b43;margin-top:5px}dialog{width:min(580px,95vw);max-height:94dvh;color:inherit}dialog::backdrop{background:#0f243e80}.empty{padding:54px 22px;text-align:center}.notice{background:#fff3dc;border-radius:8px;padding:11px 15px;color:#794d0a;margin:12px 0;font-size:14px}#login{max-width:440px;margin:11vh auto}#login button{width:100%;margin-top:18px}#toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:#162f47;color:white;border-radius:12px;padding:12px 20px;width:max-content;max-width:92vw;z-index:2}[hidden]{display:none!important}@media(max-width:620px){header small{display:none}.card{padding:15px}.stats{gap:7px}.stats .card{padding:12px}.stats strong{font-size:20px}.grid{grid-template-columns:1fr}h1{font-size:21px}.flex{gap:8px}.row .push{margin-left:0;width:100%}main{padding-top:14px}}
+fieldset{border:0;min-width:0;padding:0;margin:12px 0}*{box-sizing:border-box}body{margin:0;background:#f2f5f9;color:#192b43;font:15px/1.6 system-ui,-apple-system,sans-serif}header{background:#102439;color:white}header>div,main{width:min(1120px,93%);margin:auto}header>div,.flex,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header>div{height:76px}.logo{font-size:23px;letter-spacing:-1px}.logo:before{display:inline-block;content:'';vertical-align:-2px;width:19px;height:19px;border:4px solid #4cd8c1;transform:rotate(45deg);border-radius:7px;margin-right:13px}header small{color:#afc2d3}main{padding:30px 0}.push{margin-left:auto}nav{border-bottom:1px solid #d6e0eb;margin-bottom:24px}button,input,select{font:inherit;border:1px solid #d1dbe6;border-radius:8px;padding:9px 14px;background:white;color:inherit;max-width:100%}button{cursor:pointer;font-weight:550}button:hover{filter:brightness(.95)}button:disabled{opacity:.5;cursor:default}button.primary{background:#076b62;color:white;border-color:#076b62}button.red{color:#ac3938}nav button,header button{border:0;background:none}nav button{border-bottom:3px solid transparent;border-radius:0;padding:12px}nav .active{color:#08685d;border-color:#08796f}h1,h2,h3,p{margin:0 0 10px}h1{font-size:25px}h2{font-size:19px}small,.muted{color:#60738a;font-size:13px}.card,dialog{background:white;border:1px solid #e0e7ef;border-radius:15px;padding:22px;box-shadow:0 3px 12px #293e5505}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:18px 0 24px}.stats strong{font-size:26px;display:block;font-variant-numeric:tabular-nums}.stats .card:nth-child(2){background:#e1f5f0;color:#09675c}.badge{display:inline-block;font-size:12px;padding:4px 10px;border-radius:12px;background:#eef1f5;color:#56677a}.ok{background:#d8f5e9;color:#06685c}.row{margin:12px 0}.row h3{margin:0}.row button{font-size:13px;padding:6px 10px}.row p{overflow-wrap:anywhere;margin-top:12px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:14px 0}label{font-size:13px;color:#425773;display:block;min-width:0}input,select{display:block;width:100%;font-size:15px;color:#192b43;margin-top:5px}dialog{width:min(580px,95vw);max-height:94dvh;color:inherit}dialog::backdrop{background:#0f243e80}.empty{padding:54px 22px;text-align:center}.notice{background:#fff3dc;border-radius:8px;padding:11px 15px;color:#794d0a;margin:12px 0;font-size:14px}#login{max-width:440px;margin:11vh auto}#login button{width:100%;margin-top:18px}#toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:#162f47;color:white;border-radius:12px;padding:12px 20px;width:max-content;max-width:92vw;z-index:2}[hidden]{display:none!important}@media(max-width:620px){header small{display:none}.card{padding:15px}.stats{gap:7px}.stats .card{padding:12px}.stats strong{font-size:20px}.grid{grid-template-columns:1fr}h1{font-size:21px}.flex{gap:8px}.row .push{margin-left:0;width:100%}main{padding-top:14px}}
 </style>
 <header><div><b class="logo">iWAN</b><span>网关管理</span><small>Linux</small><button class="push" id="logout" hidden>退出管理</button></div></header>
 <main>
@@ -38,6 +38,23 @@
 </div>
 <p class="muted">保存不会启动服务。编辑时账号和密码留空表示保留原值。127.0.0.1 仅供本机使用。开放监听前请限制防火墙来源。</p>
 <p class="notice" id="formError" hidden></p><button class="primary">校验并保存</button></form></dialog>
+<dialog id="settings"><form id="options" autocomplete="off">
+<div class="flex"><h2 id="heading"></h2><button class="push" type="button" id="cancel">关闭</button></div>
+<fieldset id="accountFields" class="grid">
+<label>派网账号<input name="username" required></label>
+<label>派网密码<input name="password" type="password" autocomplete="new-password" required></label>
+</fieldset>
+<fieldset id="exitFields">
+<label>出口模式<select name="kind" id="kind"><option value="direct">由派网选路（移除本机落地）</option><option value="shadowsocks">Shadowsocks</option><option value="trojan">Trojan + TLS</option><option value="vless">VLESS + TLS</option></select></label>
+<fieldset id="hop" class="grid">
+<label>落地公网 IP<input name="host" required></label>
+<label>端口<input name="exit_port" type="number" min="1" max="65535" required></label>
+<label>密码或 UUID<input name="secret" type="password" autocomplete="new-password" required></label>
+<label>加密方式<select name="method"><option>aes-256-gcm</option><option>aes-128-gcm</option><option>chacha20-ietf-poly1305</option></select></label>
+<label>证书域名<input name="sni" required></label>
+</fieldset></fieldset>
+<p id="instructions" class="muted"></p><p class="notice" id="optionsError" hidden></p>
+<button class="primary">保存配置</button></form></dialog>
 <div id="toast" hidden role="status"></div>
 <script>
 const $=id=>document.getElementById(id)
@@ -74,6 +91,33 @@ $('config').onsubmit=async e=>{
 }
 $('add').onclick=()=>showForm()
 const units={active:'运行',inactive:'停止',failed:'失败',unknown:'未知',activating:'启动中',deactivating:'停止中'}
+const exits={direct:'由派网选路',shadowsocks:'Shadowsocks',trojan:'Trojan + TLS',vless:'VLESS + TLS'}
+function toggle(field,off){field.hidden=off;field.disabled=off}
+$('kind').onchange=()=>{
+ const kind=$('kind').value
+ toggle($('hop'),kind==='direct')
+ for(const k of ['sni','method']){
+ const input=$('options').elements.namedItem(k)
+ input.parentElement.hidden=input.disabled=k==='sni'?kind==='shadowsocks':kind!=='shadowsocks'
+ }
+}
+$('cancel').onclick=()=>$('settings').close()
+$('settings').onclose=()=>$('options').reset()
+function options(line,op){
+ const account=op==='account',form=$('options')
+ form.reset()
+ $('heading').textContent=(account?'更换专线账号':'设置落地')+' · '+line.name
+ toggle($('accountFields'),!account);toggle($('exitFields'),account)
+ $('kind').value=line.egress;$('kind').onchange()
+ $('instructions').textContent=account?'沿用已有入口和路径。保存后需启动线路验证账号，不会从后台拉取新线路。':'派网后台已指定下一跳时通常无需再加落地。选其他协议会在专线后追加一跳。保存会替换本机落地，客户端订阅保持不变。'
+ $('optionsError').hidden=true
+ form.onsubmit=async e=>{
+ e.preventDefault()
+ try{await api(op,{name:line.name,...Object.fromEntries(new FormData(form))});$('settings').close();tell('已保存，请启动线路验证');await refresh()}
+ catch(err){$('optionsError').hidden=false;$('optionsError').textContent=err.message}
+ }
+ $('settings').showModal()
+}
 function bytes(v){return v===null?'—':(v/1048576).toFixed(2)+' MiB'}
 function render(){
  const list=state.lines
@@ -85,12 +129,16 @@ function render(){
  el.innerHTML='<div class="flex"><h3></h3><span class="badge"></span><div class="push flex"></div></div><p></p><small></small>'
  el.querySelector('h3').textContent=line.name
  const badge=el.querySelector('.badge');badge.textContent=line.ready?'接口就绪':'接口未就绪';badge.classList.toggle('ok',line.ready)
- el.querySelector('p').textContent='代理入口 '+(line.public.includes(':')?'['+line.public+']':line.public)+':'+line.listen_port+'　隧道 '+units[line.tunnel]+' · 代理进程 '+units[line.proxy]
- el.querySelector('small').textContent='接收 '+bytes(line.traffic[0])+'　发送 '+bytes(line.traffic[1])+'　MTU '+line.mtu
- for(const [op,title] of [['start','启动'],['stop','停止'],['edit','编辑'],['rekey','更换代理密码'],['delete','删除']]){
+ el.querySelector('p').textContent='代理入口 '+(line.public.includes(':')?'['+line.public+']':line.public)+':'+line.listen_port+'　隧道 IPv4 '+(line.ips.join('、')||'—')+'　隧道 '+units[line.tunnel]+' · 代理进程 '+units[line.proxy]
+ el.querySelector('small').textContent='接收 '+bytes(line.traffic[0])+'　发送 '+bytes(line.traffic[1])+'　MTU '+line.mtu+'　出口配置 · '+exits[line.egress]
+ for(const [op,title] of [['start','启动'],['stop','停止'],['edit','编辑'],['account','账号'],['egress','落地'],['rekey','更换代理密码'],['delete','删除']]){
  const b=document.createElement('button');b.textContent=title
  if(op==='delete')b.className='red'
  b.onclick=async()=>{if(op==='edit')return showForm(line)
+ if(op==='account'||op==='egress'){
+ if(![line.tunnel,line.proxy].every(x=>['inactive','failed'].includes(x)))return tell('请先停止线路并刷新状态')
+ return options(line,op)
+ }
  if(!confirm('确定'+title+' · '+line.name+'？'+(op==='rekey'?'需在所有客户端更新节点。':'')))return
  b.disabled=true
  try{await api(op,{name:line.name});tell('操作已执行，请核对服务状态');await refresh()}catch(e){tell(e.message)}finally{b.disabled=false}}
