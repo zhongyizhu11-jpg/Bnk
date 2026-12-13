@@ -16,6 +16,9 @@ public final class NewProfileViewModel: BaseViewModel {
     #else
         public var profileType = ProfileType.remote
     #endif
+    public var useLinks = false
+    public var linkMode = 0
+    public var nodeLinks = ""
     public var chainEnabled = false
     public var entryHost = ""
     public var entryPort = ""
@@ -214,20 +217,32 @@ extension NewProfileViewModel {
             return ["type":"shadowsocks", "tag":tag, "server":ip, "server_port":Int(number),
                     "method":"aes-128-gcm", "password":password]
         }
-        let first = try node("entry", entryHost, entryPort, entrySecret)
-        var last = try node("exit", exitHost, exitPort, exitSecret)
-        last["detour"] = "entry"
+        var paths: [[String: Any]]
+        if useLinks {
+            paths = try ChainImport.build(nodeLinks, mode: linkMode)
+        } else {
+            let first = try node("entry", entryHost, entryPort, entrySecret)
+            var last = try node("exit", exitHost, exitPort, exitSecret)
+            last["detour"] = "entry"
+            paths = [first, last]
+        }
         let template = #"""
         {"inbounds":[{"type":"tun","address":["172.19.0.1/30","fdfe:dcba:9876::1/126"],"auto_route":true}],
          "dns":{"servers":[{"type":"https","tag":"secure","server":"1.1.1.1","tls":{"server_name":"cloudflare-dns.com"},"detour":"exit"}],"final":"secure"},
          "route":{"rules":[{"action":"sniff"},{"protocol":"dns","action":"hijack-dns"},{"port":53,"action":"hijack-dns"}],"final":"exit"}}
         """#
         var config = try JSONSerialization.jsonObject(with: Data(template.utf8)) as! [String: Any]
-        config["outbounds"] = [first, last, ["type":"direct","tag":"local"]]
+        paths.append(["type":"direct","tag":"local"])
+        config["outbounds"] = paths
         if directLAN || !chainRules.isEmpty {
             var route = config["route"] as! [String: Any]
             var rules = route["rules"] as! [[String: Any]]
-            rules.append(contentsOf: try ChainRules.parse(chainRules))
+            let custom = try ChainRules.parse(chainRules)
+            if custom.contains(where: { $0["outbound"] as? String == "entry" }),
+               !paths.contains(where: { $0["tag"] as? String == "entry" }) {
+                throw NSError(domain: "Chain", code: 2, userInfo: [NSLocalizedDescriptionKey: "ENTRY 仅适用于至少两跳的串联模式"])
+            }
+            rules.append(contentsOf: custom)
             if directLAN {
                 rules.append(["ip_is_private":true,"action":"route","outbound":"local"])
             }

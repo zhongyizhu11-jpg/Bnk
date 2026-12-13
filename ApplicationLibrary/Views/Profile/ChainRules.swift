@@ -28,6 +28,16 @@ enum ChainRules {
                     throw invalid(line, "域名格式错误")
                 }
                 rule[kind.lowercased().replacingOccurrences(of: "-", with: "_")] = value
+            case "PORT-RANGE", "SRC-PORT-RANGE":
+                let bounds = value.split(separator: "-", omittingEmptySubsequences: false)
+                guard bounds.count == 2, let start = UInt16(bounds[0]), let end = UInt16(bounds[1]),
+                      start > 0, start < end else { throw invalid(line, "端口范围示例 1000-2000") }
+                rule[kind == "PORT-RANGE" ? "port_range" : "source_port_range"] = "\(start):\(end)"
+            case "PROTOCOL":
+                guard ["http","tls","quic","stun","ssh","bittorrent"].contains(value) else {
+                    throw invalid(line, "不支持的嗅探协议")
+                }
+                rule["protocol"] = value
             case "NETWORK":
                 guard ["tcp", "udp"].contains(value) else { throw invalid(line, "网络只能为 TCP 或 UDP") }
                 rule["network"] = value

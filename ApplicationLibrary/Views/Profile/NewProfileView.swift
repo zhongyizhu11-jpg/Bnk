@@ -92,22 +92,47 @@ public struct NewProfileView: View {
                     #endif
                     #if os(iOS)
                     if !viewModel.fileImport {
-                        Toggle("双跳代理（Shadowsocks）", isOn: $viewModel.chainEnabled)
+                        Toggle("Shadowsocks 节点与策略", isOn: $viewModel.chainEnabled)
                         if viewModel.chainEnabled {
-                            Text("两端均需支持 AES-128-GCM 和 UDP。请填写 IP 地址。此模式不提供派网专线认证。")
-                                .font(.footnote)
-                            TextField("入口 IP", text: $viewModel.entryHost)
-                            TextField("入口端口", text: $viewModel.entryPort).keyboardType(.numberPad)
-                            SecureField("入口密码", text: $viewModel.entrySecret)
-                            TextField("落地 IP", text: $viewModel.exitHost)
-                            TextField("落地端口", text: $viewModel.exitPort).keyboardType(.numberPad)
-                            SecureField("落地密码", text: $viewModel.exitSecret)
-                            DisclosureGroup("自定义分流规则") {
-                                Text("每行填写 类型,条件,动作。DNS 优先接管，随后按行匹配，再判断局域网，未命中走双跳。")
-                                Text("DOMAIN-SUFFIX,example.org,REJECT\nDST-PORT,443,CHAIN\nNETWORK,udp,ENTRY")
+                            Toggle("从节点链接导入", isOn: $viewModel.useLinks)
+                            if viewModel.useLinks {
+                                Picker("使用方式", selection: $viewModel.linkMode) {
+                                    Text("顺序串联").tag(0)
+                                    Text("手动选择").tag(1)
+                                    Text("测速优选").tag(2)
+                                }
+                                Text("每行一个 ss:// 链接，或粘贴整段 Base64。仅支持 IP 地址、无插件的 AES-128/256-GCM 和 ChaCha20-IETF-Poly1305。")
                                     .font(.footnote)
-                                Text("支持 DOMAIN、DOMAIN-SUFFIX、DOMAIN-KEYWORD、NETWORK、DST-PORT、SRC-PORT、IP-CIDR、IP-CIDR6 和 SRC-IP-CIDR。")
-                                Text("DIRECT 直连，ENTRY 仅走入口，CHAIN 双跳，REJECT 拒绝，REJECT-DROP 丢弃。")
+                                TextEditor(text: $viewModel.nodeLinks)
+                                    .autocapitalization(.none)
+                                    .disableAutocorrection(true)
+                                    .frame(minHeight: 110)
+                                    .accessibilityLabel("节点链接，含密码")
+                                    .privacySensitive()
+                                if viewModel.linkMode == 0 {
+                                    Text("按行从入口到出口串联，支持 1–8 跳。")
+                                } else {
+                                    Text("最多 256 个节点，按导入顺序编号，完全相同的节点只保留一个。")
+                                    if viewModel.linkMode == 2 {
+                                        Text("启用后核心通过节点访问 www.gstatic.com/generate_204，间隔 5 分钟，容差 50 毫秒。HTTPS 耗时无法代表游戏 UDP 延迟。")
+                                    }
+                                }
+                            } else {
+                                Text("两端均需支持 AES-128-GCM 和 UDP。请填写 IP 地址。此模式不提供派网专线认证。")
+                                    .font(.footnote)
+                                TextField("入口 IP", text: $viewModel.entryHost)
+                                TextField("入口端口", text: $viewModel.entryPort).keyboardType(.numberPad)
+                                SecureField("入口密码", text: $viewModel.entrySecret)
+                                TextField("落地 IP", text: $viewModel.exitHost)
+                                TextField("落地端口", text: $viewModel.exitPort).keyboardType(.numberPad)
+                                SecureField("落地密码", text: $viewModel.exitSecret)
+                            }
+                            DisclosureGroup("自定义分流规则") {
+                                Text("每行填写 类型,条件,动作。DNS 优先接管，随后按行匹配，再判断局域网，未命中走所选策略。")
+                                Text("DOMAIN-SUFFIX,example.org,REJECT\nDST-PORT,443,CHAIN\nNETWORK,udp,CHAIN")
+                                    .font(.footnote)
+                                Text("支持 DOMAIN、DOMAIN-SUFFIX、DOMAIN-KEYWORD、NETWORK、PROTOCOL、PORT-RANGE、SRC-PORT-RANGE、DST-PORT、SRC-PORT、IP-CIDR、IP-CIDR6 和 SRC-IP-CIDR。")
+                                Text("DIRECT 直连，ENTRY 仅走串联入口，CHAIN 所选策略，REJECT 拒绝，REJECT-DROP 丢弃。")
                                 TextEditor(text: $viewModel.chainRules)
                                     .autocapitalization(.none)
                                     .disableAutocorrection(true)
