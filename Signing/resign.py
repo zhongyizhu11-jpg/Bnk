@@ -14,6 +14,7 @@ from export import check, inspect, validate
 
 P = pathlib.Path
 SHA = 'a6fe542f06969e3b010e9401a52865dbeb0250da601fd3cec92d0025461614e1'
+SHA_BETA6 = 'b900cf0312fb2f862ffd665046f58276b619c3d6c21e36cf85442affe137356c'
 BASE = 'org.local.iwanmobile'
 SUFFIXES = ('', '.extension', '.action', '.widget', '.fileprovider', '.share', '.intents')
 GROUP = 'com.apple.security.application-groups'
@@ -26,7 +27,7 @@ def inventory(ipa):
         digest = hashlib.sha256()
         for block in iter(lambda: stream.read(1024 * 1024), b''):
             digest.update(block)
-    check(digest.hexdigest() == SHA, '包与指定构建 1c82204 不一致')
+    check(digest.hexdigest() in (SHA,SHA_BETA6), '包与已验证的构建 1c82204 或 9c41262 不一致')
     with zipfile.ZipFile(ipa) as z:
         check(z.testzip() is None, '压缩包损坏')
         targets = {}
