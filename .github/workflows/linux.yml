@@ -35,6 +35,20 @@ jobs:
           sed 's@/usr/local/lib/iwan-gateway/sdwand@/usr/bin/true@' iwan-tunnel@.service > "$RUNNER_TEMP/units/iwan-tunnel@.service"
           cp iwan-panel.service iwan-proxy@.service "$RUNNER_TEMP/units/"
           sudo systemd-analyze verify "$RUNNER_TEMP"/units/*.service
+      - name: Test fresh systemd install and second launch without a real account
+        run: |
+          set -euo pipefail
+          # Blank IP cancels setup before collecting credentials or starting a tunnel.
+          for trial in 1 2; do
+            printf '\n' | timeout 240 script -qec "sudo bash '$RUNNER_TEMP/iwan-install.sh'" /dev/null
+            sudo systemctl is-active --quiet iwan-panel
+            sudo test -S /etc/iwan-gateway/admin.sock
+            sudo test ! -e /etc/iwan-gateway/iwan0.conf
+            curl -fsS http://127.0.0.1:18770/ -o "$RUNNER_TEMP/page.html"
+            grep -q '登录网关' "$RUNNER_TEMP/page.html"
+          done
+          sudo systemctl restart iwan-panel
+          sudo /usr/bin/python3 -IB -c 'import sys; sys.path.insert(0,"/usr/local/lib/iwan-gateway"); import login; assert login.state()==[]'
       - name: Package gateway without credentials or third party executables
         run: tar czf "$RUNNER_TEMP/iwan-linux-gateway.tar.gz" README.md *.py *.sh panel.html iwan-*.service
       - uses: actions/upload-artifact@v6

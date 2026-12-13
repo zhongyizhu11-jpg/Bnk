@@ -15,6 +15,20 @@ from test_gateway import SAMPLE, ALT
 
 
 class Panel(unittest.TestCase):
+    def test_cli_local_socket(self):
+        import login
+        srv=panel.cli_server(self.s)
+        self.addCleanup(srv.server_close)
+        threading.Thread(target=srv.serve_forever,daemon=True).start()
+        self.addCleanup(srv.shutdown)
+        self.assertEqual((self.root/'admin.sock').stat().st_mode&0o777,0o600)
+        with patch.object(panel.g,'ROOT',self.root):
+            self.assertEqual(login.state(),[])
+            login.request('/api/create',self.sample)
+            self.assertEqual(login.state()[0]['name'],'iwan0')
+            with patch.object(self.s,'admin','wrong-key'),self.assertRaises(ValueError):
+                login.state()
+
     def test_vps_policy(self):
         act=self.s.act
         act('create',self.sample)

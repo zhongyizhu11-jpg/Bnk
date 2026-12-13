@@ -15,6 +15,7 @@ if [[ $mode != --check ]]; then
   [[ $EUID == 0 && -t 0 ]] || fail "请在 VPS 交互终端用 sudo 运行"
   [[ -c /dev/net/tun && -d /run/systemd/system ]] || fail "需要 systemd 和 TUN"
   if [[ -x /usr/local/sbin/iwan-login && -f /usr/local/lib/iwan-gateway/login.py ]]; then
+    systemctl start iwan-panel
     exec /usr/local/sbin/iwan-login
   fi
   for p in /etc/iwan-gateway /usr/local/lib/iwan-gateway /usr/local/sbin/iwan-login /etc/systemd/system/iwan-{tunnel@,proxy@,panel}.service; do
@@ -24,7 +25,7 @@ if [[ $mode != --check ]]; then
   export DEBIAN_FRONTEND=noninteractive
   umask 022
   apt-get update
-  apt-get install -y --no-install-recommends python3 iproute2 ca-certificates curl tar gzip
+  apt-get install -y --no-install-recommends diffutils python3 iproute2 ca-certificates curl tar gzip
   umask 077
   python3 -I -c 'import sys;sys.exit(sys.version_info < (3,10))' || fail "需要 Python 3.10+"
 fi

@@ -1,11 +1,12 @@
 #!/usr/bin/python3 -I
-"""Local interactive setup. Credentials only enter the authenticated loopback API."""
+"""Local interactive setup. Credentials only enter the authenticated local Unix socket."""
 import getpass
 import http.client
 import ipaddress
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import time
@@ -17,9 +18,16 @@ SITE=Path('/etc/iwan-site.json')
 NAME='iwan0'
 
 
+class LocalConnection(http.client.HTTPConnection):
+    def connect(self):
+        self.sock=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(str(g.ROOT/'admin.sock'))
+
+
 def request(path,body=None):
     key=(g.ROOT/'admin.key').read_text().strip()
-    conn=http.client.HTTPConnection('127.0.0.1',18770,timeout=65)
+    conn=LocalConnection('127.0.0.1',18770,timeout=65)
     try:
         conn.request('GET' if body is None else 'POST',path,
                      None if body is None else json.dumps(body),

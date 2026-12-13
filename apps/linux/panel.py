@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -409,6 +410,18 @@ def server(store,feed,port):
     return httpd
 
 
+def cli_server(store):
+    # Only the owner can traverse the 0700 configuration directory.
+    path=store.root/'admin.sock'
+    if path.is_socket():
+        path.unlink()
+    srv=socketserver.ThreadingUnixStreamServer(str(path),API)
+    path.chmod(0o600)
+    srv.store=store
+    srv.feed=False
+    return srv
+
+
 if __name__=='__main__':
     os.umask(0o077)
     parser=argparse.ArgumentParser()
@@ -418,5 +431,7 @@ if __name__=='__main__':
     store=Store(args.root,args.binary)
     admin=server(store,False,18770)
     feed=server(store,True,18771)
+    cli=cli_server(store)
+    threading.Thread(target=cli.serve_forever,daemon=True).start()
     threading.Thread(target=feed.serve_forever,daemon=True).start()
     admin.serve_forever()
