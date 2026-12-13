@@ -35,3 +35,6 @@ NETWORK,udp,ENTRY
 swiftc ApplicationLibrary/Views/Profile/ChainRules.swift ApplicationLibrary/Views/Profile/ChainImport.swift tests/rules/main.swift -o /tmp/iwan-rules
 /tmp/iwan-rules | python3 tests/rules/loopback.py
 ```
+
+## Linux 网关
+[部署说明](apps/linux/README.md) · 派网 Linux 客户端、按接口绑定的 sing-box、Stash 配置导出。测试包不含商用客户端或账号，安装时核验厂商压缩包 SHA-256。不得把服务端配置、真实节点密码或生成的 YAML 提交到公开仓库。

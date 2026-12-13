@@ -1,0 +1,22 @@
+[Unit]
+Description=Panabit Linux client for %i
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=8
+
+[Service]
+Type=simple
+WorkingDirectory=/etc/iwan-gateway
+ExecStart=/usr/local/lib/iwan-gateway/sdwand -f /etc/iwan-gateway/%i.conf
+Restart=always
+RestartSec=10
+UMask=0077
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+StandardOutput=null
+StandardError=null
+
+[Install]
+WantedBy=multi-user.target

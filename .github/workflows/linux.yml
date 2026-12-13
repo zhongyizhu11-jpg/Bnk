@@ -1,0 +1,37 @@
+name: Linux gateway
+on:
+  workflow_dispatch:
+  push:
+    paths: ['apps/linux/**', '.github/workflows/linux.yml']
+permissions:
+  contents: read
+jobs:
+  gateway:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: apps/linux
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Validate config and unit files
+        run: |
+          bash -n install.sh
+          curl -fsSL https://github.com/SagerNet/sing-box/releases/download/v1.12.12/sing-box-1.12.12-linux-amd64.tar.gz -o "$RUNNER_TEMP/sb.tar.gz"
+          echo "7c103cb2f9a7dc54cb82962043596718ed27989a478d6405f0939a9b775f889f  $RUNNER_TEMP/sb.tar.gz" | sha256sum -c
+          tar xzf "$RUNNER_TEMP/sb.tar.gz" -C "$RUNNER_TEMP"
+          export SING_BOX="$RUNNER_TEMP/sing-box-1.12.12-linux-amd64/sing-box"
+          python3 -m pip install PyYAML==6.0.3
+          python3 -B test_gateway.py
+          mkdir -p "$RUNNER_TEMP/units"
+          sed 's@/usr/local/lib/iwan-gateway/sdwand@/usr/bin/true@' iwan-tunnel@.service > "$RUNNER_TEMP/units/iwan-tunnel@.service"
+          cp iwan-proxy@.service "$RUNNER_TEMP/units/"
+          sudo systemd-analyze verify "$RUNNER_TEMP"/units/*.service
+      - name: Package gateway without credentials or third party executables
+        run: tar czf "$RUNNER_TEMP/iwan-linux-gateway.tar.gz" README.md gateway.py install.sh test_gateway.py iwan-*.service
+      - uses: actions/upload-artifact@v6
+        with:
+          name: linux-gateway
+          path: ${{ runner.temp }}/iwan-linux-gateway.tar.gz
