@@ -1,0 +1,8 @@
+[Unit]
+Description=iWAN scheduled maintenance
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=6h
+RandomizedDelaySec=120
+[Install]
+WantedBy=timers.target

@@ -13,10 +13,12 @@ if systemctl is-active --quiet iwan-panel; then
   exit 1
 fi
 install -m 755 gateway.py /usr/local/lib/iwan-gateway/gateway.py
-install -m 644 panel.py panel.html subscriptions.py /usr/local/lib/iwan-gateway/
+install -m 644 landing.py relay.py panel.py panel.html subscriptions.py /usr/local/lib/iwan-gateway/
+install -m 700 ops.py /usr/local/lib/iwan-gateway/ops.py
 install -m 700 login.py /usr/local/lib/iwan-gateway/login.py
 install -d -m 755 /usr/local/sbin
 if [[ ! -e /usr/local/sbin/iwan-login ]]; then ln -s /usr/local/lib/iwan-gateway/login.py /usr/local/sbin/iwan-login; fi
-install -m 644 iwan-panel.service /etc/systemd/system/
+install -m 644 iwan-maintenance.service iwan-maintenance.timer iwan-user@.service iwan-panel.service /etc/systemd/system/
+ln -sfn /usr/local/lib/iwan-gateway/ops.py /usr/local/sbin/iwan-ops
 systemctl daemon-reload
 echo "已安装。执行 systemctl start iwan-panel 启动本机管理端。"

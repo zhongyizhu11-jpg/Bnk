@@ -16,6 +16,44 @@ LOCAL='127.0.0.1'
 
 
 class Loopback(unittest.TestCase):
+    def test_accounting(self):
+        import relay
+        if 'with_clash_api' not in subprocess.check_output([os.environ['SING_BOX'],'version'],text=True):
+            self.skipTest('requires sing-box with_clash_api')
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        def port():
+            with socket.socket() as s:
+                s.bind((LOCAL,0))
+                return s.getsockname()[1]
+        entry,client,frontend,control=port(),port(),port(),port()
+        node,cfg=gateway.pair(LOCAL,LOCAL,'iwan0',entry)
+        cfg['route']['rules']=[]
+        cfg['outbounds'][0]['bind_interface']='lo'
+        self.start_core(cfg,entry)
+        u=relay.build(dict(uid='alice',port=frontend,control=control,paths=['iwan0'],rules='',final='iwan0'),
+                      {'iwan0':dict(node=node,inbound=cfg['inbounds'][0])})
+        self.start_core(u['config'],frontend)
+        with socket.socket() as tcp:
+            tcp.bind((LOCAL,0))
+            tcp.listen()
+            tcp.settimeout(4)
+            local=dict(type='direct',listen=LOCAL,listen_port=client,override_address=LOCAL,override_port=tcp.getsockname()[1])
+            upstream=dict(type='shadowsocks',server=LOCAL,server_port=frontend,method=node['cipher'],password=u['node']['password'])
+            self.start_core(dict(log={'disabled':True},inbounds=[local],outbounds=[upstream]),client)
+            tcp.accept()[0].close()
+            with socket.create_connection((LOCAL,client),timeout=4) as c:
+                c.sendall(b'accounting')
+                with tcp.accept()[0] as conn:
+                    conn.settimeout(4)
+                    self.assertEqual(conn.recv(10,socket.MSG_WAITALL),b'accounting')
+                    conn.sendall(b'ok')
+                    self.assertEqual(c.recv(2,socket.MSG_WAITALL),b'ok')
+                    time.sleep(.2)
+                    stats=relay.sample(u,0)
+                    self.assertGreater(stats['used'],0)
+                    self.assertGreater(stats['connections'],0)
+
     def test_distinct_landing_addresses(self):
         self.tmp=tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)

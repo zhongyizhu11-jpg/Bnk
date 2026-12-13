@@ -1,0 +1,25 @@
+[Unit]
+Description=iWAN authorized paths for %i
+After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=6
+
+[Service]
+DynamicUser=yes
+StateDirectory=iwan-user-%i
+StateDirectoryMode=0700
+LoadCredential=relay.json:/etc/iwan-gateway/user-%i.json
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/iwan-gateway/relay.py
+Restart=on-failure
+RestartSec=10
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+UMask=0077
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

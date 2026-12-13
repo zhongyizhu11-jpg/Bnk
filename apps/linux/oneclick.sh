@@ -14,18 +14,24 @@ if [[ $mode == --upgrade ]]; then
   app=/usr/local/lib/iwan-gateway
   [[ $EUID == 0 && -f "$app/login.py" && -f /etc/iwan-gateway/admin.key ]] || fail "需要已安装的 Beta 1 网关和 root 权限"
   systemctl is-active --quiet iwan-panel || fail "请先确认原面板已启动"
+  if ! /usr/bin/python3 -I -c 'import yaml,cryptography' 2>/dev/null || ! command -v qrencode >/dev/null; then
+    umask 022
+    apt-get update
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3-yaml python3-cryptography qrencode
+    umask 077
+  fi
   backup=$(mktemp -d)
-  files=(panel.py subscriptions.py panel.html)
-  for f in "${files[@]}"; do cp -p "$app/$f" "$backup/"; done
+  files=(panel.py subscriptions.py panel.html relay.py landing.py ops.py)
+  for f in "${files[@]}"; do if [[ -f "$app/$f" ]]; then cp -p "$app/$f" "$backup/"; fi; done
   rollback(){
     echo "升级失败，恢复原面板文件" >&2
     systemctl stop iwan-panel || true
-    for f in "${files[@]}"; do cp -p "$backup/$f" "$app/"; done
+    for f in "${files[@]}"; do if [[ -f "$backup/$f" ]]; then cp -p "$backup/$f" "$app/"; fi; done
     systemctl start iwan-panel
   }
   trap rollback EXIT
   systemctl stop iwan-panel
-  for f in "${files[@]}"; do install -m 644 "$f" "$app/$f"; done
+  bash install-panel.sh
   systemctl start iwan-panel
   /usr/bin/python3 -IB -c 'import sys; sys.path.insert(0,"/usr/local/lib/iwan-gateway"); import login; login.state()'
   trap - EXIT
@@ -48,7 +54,7 @@ if [[ $mode != --check ]]; then
   export DEBIAN_FRONTEND=noninteractive
   umask 022
   apt-get update
-  apt-get install -y --no-install-recommends diffutils python3 iproute2 ca-certificates curl tar gzip
+  apt-get install -y --no-install-recommends diffutils python3 python3-yaml python3-cryptography qrencode iproute2 ca-certificates curl tar gzip
   umask 077
   python3 -I -c 'import sys;sys.exit(sys.version_info < (3,10))' || fail "需要 Python 3.10+"
 fi

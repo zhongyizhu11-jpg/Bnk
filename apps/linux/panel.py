@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Local-only admin API and a separate read-only subscription HTTP listener."""
 import argparse
+import base64
 import hashlib
 import hmac
 import ipaddress
@@ -19,6 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
 import gateway as g
+import relay,landing
 from subscriptions import FORMATS,inventory,export,BUSINESS
 
 LOCK=threading.RLock()
@@ -55,7 +57,7 @@ def make_exit(data):
     kind=data['kind']
     if kind=='direct':
         return None
-    g.require(kind in ('shadowsocks','trojan','vless'),'不支持的落地类型')
+    g.require(kind in ('shadowsocks','trojan','vless','socks5','hysteria2','tuic'),'不支持的落地类型')
     host=g.ip(data['host'])
     addr=ipaddress.ip_address(host)
     g.require(addr.is_global and not addr.is_reserved and not addr.is_loopback
@@ -66,13 +68,19 @@ def make_exit(data):
     if kind=='shadowsocks':
         g.require(data['method'] in ('aes-128-gcm','aes-256-gcm','chacha20-ietf-poly1305'),'加密方式错误')
         out.update(method=data['method'],password=secret)
+    elif kind=='socks5':
+        out.update(type='socks',version='5',username=g.field(data['user']),password=secret)
     else:
         domain=data['sni'].lower()
         g.require(len(domain)<=253 and '.' in domain and all(
             re.fullmatch('[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?',part)
             for part in domain.split('.')),'证书域名错误')
         out['tls']=dict(enabled=True,server_name=domain,insecure=False)
-        if kind=='vless':
+        if kind=='tuic':
+            import uuid
+            out.update(uuid=str(uuid.UUID(data['uuid'])),password=secret)
+            out['tls']['alpn']=['h3']
+        elif kind=='vless':
             import uuid
             out['uuid']=str(uuid.UUID(secret))
         else:
@@ -204,6 +212,11 @@ def dedicated(cfg,port=None,password=None):
         rules.append(dict(inbound='dedicated',action='route',outbound='via-iwan'))
 
 
+def host_info():
+    rows={k:int(v.strip().split()[0]) for k,v in (line.split(':',1) for line in Path('/proc/meminfo').read_text().splitlines())}
+    return dict(load=round(os.getloadavg()[0],2),memory=round(100*(1-rows['MemAvailable']/rows['MemTotal'])))
+
+
 class Store:
     def __init__(self,root,binary):
         self.root,self.binary=root,binary
@@ -226,7 +239,7 @@ class Store:
     def restore(self):
         pending=self.root/'.pending'
         for name,old in json.loads(pending.read_text()).items():
-            g.require(re.fullmatch(r'(iwan[0-9]{1,4}\.(json|conf)|nodes\.json|profiles\.json|Stash\.yaml)',name),'恢复记录错误')
+            g.require(re.fullmatch(r'(iwan[0-9]{1,4}\.(json|conf)|nodes\.json|profiles\.json|user-[a-z][a-z0-9_]{0,23}\.json|Stash\.yaml)',name),'恢复记录错误')
             if old is None:
                 (self.root/name).unlink(missing_ok=True)
             else:
@@ -264,6 +277,7 @@ class Store:
         data={k:fields[k] for k in ('port','server','mtu','encrypt','srlinks')}
         cfg=json.loads((self.root/(name+'.json')).read_text())
         data.update(self.profiles().get(name,{}))
+        data.pop('managed',None)
         data['extra_port']=listener(cfg,'dedicated').get('listen_port','')
         names=data.pop('names',{})
         data['pool']=[dict(tag=k,kind=v['type'],title=(data.get('landing') or '默认落地')
@@ -276,12 +290,74 @@ class Store:
                     egress=landings(cfg).get('exit',{'type':'direct'})['type'],traffic=counters(name))
         return data
 
+    def users(self):
+        return {u['uid']:u for u in (json.loads(p.read_text()) for p in self.root.glob('user-*.json'))}
+
+    def user_state(self,user):
+        stats=relay.metrics(user)
+        return dict({k:user[k] for k in ('uid','control','paths','game','rules','quota','expires')},
+                    port=user['node']['port'],final=user['config']['route']['final'],
+                    stats=stats,valid=relay.valid(user,stats),service=status(user['uid'],'user'))
+
+    def identifier_link(self,user,fmt):
+        return relay.link(user,fmt,(self.root/'feed.key').read_bytes().strip())
+
+    def user_action(self,op,data,nodes):
+        uid=relay.identity(data['uid'])
+        users=self.users()
+        user=users.get(uid)
+        path='user-'+uid+'.json'
+        if op=='user-save':
+            g.require(user or len(users)<32,'用户数量达到上限')
+            g.require(status(uid,'user') in ('inactive','failed'),'请先停用用户')
+            sources={}
+            ports={18770,18771}
+            for node in nodes:
+                cfg=self.config(node['name'])
+                sources[node['name']]={'node':node,'inbound':cfg['inbounds'][0]}
+                ports.update(x['listen_port'] for x in cfg['inbounds'])
+            for k,u in users.items():
+                if k!=uid:
+                    ports.update([u['node']['port'],u['control']])
+            new=relay.build(data,sources,user)
+            g.require(not ports.intersection({new['node']['port'],new['control']}),'端口重复')
+            with tempfile.TemporaryDirectory(dir=self.root) as d:
+                f=Path(d)/'user.json'
+                g.save(f,json.dumps(new['config']))
+                g.check_config(self.binary,f)
+            self.commit({path:json.dumps(new)})
+            return {}
+        g.require(user,'用户不存在')
+        if op=='user-link':
+            g.require(relay.valid(user,relay.metrics(user)) and status(uid,'user')=='active','用户未启用')
+            path=self.identifier_link(user,data['format'])
+            if data.get('qr'):
+                domain=data['domain'].rstrip('/')
+                g.require(re.fullmatch(r'https://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?',domain),'域名无效')
+                png=subprocess.run(['qrencode','-o','-'],input=(domain+path).encode(),
+                                   capture_output=True,check=True,timeout=5).stdout
+                return dict(png=base64.b64encode(png).decode())
+            return dict(path=path)
+        if op=='user-start':
+            g.require(relay.valid(user,relay.metrics(user)),'已过期或超额')
+            for cmd in ('enable','start'):
+                g.require(service(uid,'user',cmd).returncode==0,'启用失败')
+            return {}
+        g.require(op in ('user-delete','user-stop'),'无此操作')
+        for cmd in ('disable','stop'):
+            g.require(service(uid,'user',cmd).returncode==0,'停用失败')
+        if op=='user-delete':
+            self.commit({path:None})
+        return {}
+
     def act(self,op,data):
         if (self.root/'.pending').exists():
             self.restore()
         nodes=inventory(self.root)
+        if op.startswith('user-'):
+            return self.user_action(op,data,nodes)
         if op=='state':
-            return dict(lines=[self.describe(n) for n in nodes],formats=FORMATS)
+            return dict(host=host_info(),users=[self.user_state(u) for u in self.users().values()],lines=[self.describe(n) for n in nodes],formats=FORMATS)
         if op=='rotate':
             atomic(self.root/'feed.key',secrets.token_urlsafe(32))
             return {}
@@ -307,12 +383,20 @@ class Store:
             for kind in order:
                 g.require(service(name,kind,op).returncode==0,'服务操作失败，请检查 systemd 状态')
             return {}
-        g.require(op in ('create','edit','delete','rekey','account','egress','dedicated','split','pool','pin'),'未知操作')
+        g.require(op in ('create','edit','delete','rekey','account','egress','dedicated','split','pool','pin','import','share','sync'),'未知操作')
         g.require((old is None)==(op=='create'),'线路不存在或重名')
-        g.require(all(status(name,k) in ('inactive','failed') for k in ('proxy','tunnel')),
+        restart=False
+        if op=='sync':
+            state=status(name,'proxy')
+            g.require(state in ('inactive','active','failed'),'服务状态未知')
+            restart=state=='active'
+        else:
+            g.require(all(status(name,k) in ('inactive','failed') for k in ('proxy','tunnel')),
                   '请先停止线路并确认 systemd 状态')
         cf=name+'.conf'
         jf=name+'.json'
+        if op in ('edit','rekey','delete'):
+            g.require(not any(name in u['paths'] for u in self.users().values()),'需先解除用户授权')
         if op=='delete':
             for kind in ('proxy','tunnel'):
                 g.require(service(name,kind,'is-enabled').stdout.strip() in ('disabled','not-found'),
@@ -320,11 +404,67 @@ class Store:
             nodes.remove(old)
             profiles.pop(name,None)
             changes={cf:None,jf:None,'profiles.json':json.dumps(profiles)}
+        elif op in ('import','share','sync'):
+            cfg=self.config(name)
+            profile=profiles.setdefault(name,{})
+            choices=policy(cfg)
+            if op=='share':
+                source=data['source']
+                g.require(source!=name and any(n['name']==source for n in nodes),'来源无效')
+                src=self.config(source)
+                info=profiles.get(source,{})
+                entries=[(info.get('names',{}).get(tag) or info.get('landing') or source,out)
+                         for tag,out in landings(src).items()]
+            else:
+                entries=[(item['title'],make_exit(item)) for item in landing.parse(data['text'])]
+            g.require(entries,'没有可导入节点')
+            added=0
+            if op=='sync':
+                managed=profile.setdefault('managed',{})
+                g.require(all(title for title,_ in entries) and len({t for t,_ in entries})==len(entries),'定时导入要求唯一名称')
+            for title,out in entries:
+                pool=landings(cfg)
+                if op=='sync' and managed.get(title) in pool:
+                    tag=managed[title]
+                    g.require(not any(n['server']==out['server'] for n in nodes),'地址错误')
+                    replacement=dict(out,tag=tag)
+                    if pool[tag]!=replacement:
+                        cfg['outbounds'][cfg['outbounds'].index(pool[tag])]=replacement
+                        added+=1
+                    continue
+                if any(dict(old,tag='exit')==dict(out,tag='exit') for old in pool.values()):
+                    continue
+                g.require(len(pool)<16 and not any(n['server']==out['server'] for n in nodes),'容量或地址错误')
+                title=title or '节点'+str(len(pool)+1)
+                if not pool:
+                    set_exit(cfg,dict(out,tag='exit'),nodes)
+                    tag='exit'
+                    profile['landing']=title
+                else:
+                    tag='exit-'+secrets.token_hex(6)
+                    names=profile.setdefault('names',{})
+                    used=set(names.values())|{profile.get('landing')}
+                    label=title
+                    j=2
+                    while label in used:
+                        label=title[:28]+' '+str(j)
+                        j+=1
+                    names[tag]=label
+                    cfg['outbounds'].append(dict(out,tag=tag))
+                if op=='sync':
+                    managed[title]=tag
+                added+=1
+            if not added:
+                return dict(added=0)
+            split(cfg,choices)
+            changes={jf:json.dumps(cfg,indent=2),'profiles.json':json.dumps(profiles)}
         elif op in ('pool','pin'):
             cfg=self.config(name)
             if op=='pool':
                 choices=policy(cfg)
-                change_pool(cfg,data,nodes,profiles.setdefault(name,{}))
+                meta=profiles.setdefault(name,{})
+                change_pool(cfg,data,nodes,meta)
+                meta['managed']={k:v for k,v in meta.get('managed',{}).items() if v!=data.get('target')}
                 split(cfg,choices)
             else:
                 fixed_port(cfg,data['target'],data['pin_port'])
@@ -354,7 +494,9 @@ class Store:
             if not out:
                 split(cfg,{})
                 dedicated(cfg)
-            profiles.get(name,{}).pop('landing',None)
+            stored=profiles.get(name,{})
+            stored.pop('landing',None)
+            stored['managed']={k:v for k,v in stored.get('managed',{}).items() if v!='exit'}
             changes={jf:json.dumps(cfg,indent=2)}
         elif op=='rekey':
             cfg=json.loads((self.root/jf).read_text())
@@ -405,6 +547,8 @@ class Store:
             changes['profiles.json']=json.dumps(profiles)
         if changes.get(jf):
             used={18770,18771}
+            for u in self.users().values():
+                used.update((u['control'],u['node']['port']))
             for item in nodes:
                 current=cfg if item['name']==name else self.config(item['name'])
                 for inbound in current['inbounds']:
@@ -416,8 +560,20 @@ class Store:
                 g.save(tmp,changes[jf])
                 g.check_config(self.binary,tmp)
         changes.update({'nodes.json':json.dumps(nodes),'Stash.yaml':g.stash(nodes) if nodes else None})
+        if restart:
+            previous={f:(self.root/f).read_text() if (self.root/f).exists() else None for f in changes}
         self.commit(changes)
-        return {}
+        if restart:
+            try:
+                g.require(service(name,'proxy','restart').returncode==0,'代理重启失败')
+                import time
+                time.sleep(2)
+                g.require(status(name,'proxy')=='active','代理启动失败')
+            except Exception:
+                self.commit(previous)
+                service(name,'proxy','restart')
+                raise
+        return dict(added=added) if op in ('import','share','sync') else {}
 
 
 class API(BaseHTTPRequestHandler):
@@ -463,19 +619,31 @@ class API(BaseHTTPRequestHandler):
                 return self.download(self.path[10:])
             if not post or not self.path.startswith('/api/'):
                 return self.reply(404,{})
+            if self.path=='/api/sync' and not isinstance(self.server,socketserver.ThreadingUnixStreamServer):
+                return self.reply(404,{})
             length=int(self.headers.get('Content-Length','0'))
-            if not 0<length<=8192 or self.headers.get_content_type()!='application/json':
+            if not 0<length<=131072 or self.headers.get_content_type()!='application/json':
                 return self.reply(400,{})
             data=json.loads(self.rfile.read(length))
             with LOCK:
                 result=store.act(self.path[5:],data)
             self.reply(200,result)
-        except (KeyError,ValueError,TypeError,AttributeError,IndexError,OverflowError):
+        except (KeyError,ValueError,TypeError,AttributeError,IndexError,OverflowError,RecursionError,ImportError):
             self.reply(400,{'error':'操作未完成，请检查必填参数、端口、线路是否已停止及配置校验结果。'})
         except (OSError,subprocess.SubprocessError):
             self.reply(503,{'error':'服务或文件不可用，请检查安装及权限。'})
 
     def feed_request(self,post):
+        match=re.fullmatch('/sub/u/([a-z][a-z0-9_]{0,23})/([a-z0-9]+)/[0-9a-f]{64}',self.path)
+        if match and not post and match[2] in FORMATS:
+            store=self.server.store
+            with LOCK:
+                u=store.users().get(match[1])
+                if (not u or not secrets.compare_digest(self.path,store.identifier_link(u,match[2]))
+                    or not relay.valid(u,relay.metrics(u)) or status(match[1],'user')!='active'):
+                    return self.reply(404,{})
+                doc=relay.document(u,match[2])
+            return self.reply(200,doc,'text/plain',FORMATS[match[2]][1])
         m=re.fullmatch('/sub/([a-z0-9]+)/([0-9a-f]{64})',self.path)
         if post or not m or m[1] not in FORMATS:
             return self.reply(404,{})

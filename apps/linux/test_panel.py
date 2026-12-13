@@ -15,6 +15,89 @@ from test_gateway import SAMPLE, ALT
 
 
 class Panel(unittest.TestCase):
+    def test_backup(self):
+        import ops
+        from cryptography.fernet import InvalidToken
+        with patch.object(ops,'KEY',self.root.parent/'key'),patch.object(ops,'DEST',self.root.parent/'backups'),patch.object(panel.g,'ROOT',self.root):
+            self.s.act('create',self.sample)
+            saved=ops.backup()
+            self.assertNotIn(self.sample['password'],saved.read_text())
+            self.assertEqual(ops.unpack(saved)['iwan0.conf'],(self.root/'iwan0.conf').read_text())
+            saved.write_bytes(saved.read_bytes()[:-5])
+            with self.assertRaises(InvalidToken):
+                ops.unpack(saved)
+
+    def test_refresh(self):
+        act=self.s.act
+        act('create',self.sample)
+        link='trojan://hidden@8.8.8.8:443?sni=example.org#first'
+        def sync(s):
+            return act('sync',dict(name='iwan0',text=s))['added']
+        self.assertEqual(sync(link),1)
+        self.assertEqual(sync(link),0)
+        self.assertEqual(sync(link.replace('hidden','changed')),1)
+        before=self.s.config('iwan0')
+        self.assertEqual(before['outbounds'][1]['password'],'changed')
+        with patch('panel.status',return_value='active'),patch('panel.service') as svc:
+            svc.return_value.returncode=1
+            with self.assertRaises(ValueError):
+                sync(link)
+            self.assertEqual(self.s.config('iwan0'),before)
+        self.assertEqual(self.call('/api/sync',dict(name='iwan0',text=link))[0],404)
+        self.assertNotIn('hidden',str(act('state',{})))
+
+    def test_import_and_share(self):
+        act=self.s.act
+        act('create',self.sample)
+        act('create',dict(ALT,public=self.sample['public'],listen='127.0.0.1'))
+        links='trojan://hidden@8.8.8.8:443?sni=example.org#first\nss://YWVzLTI1Ni1nY206dGVzdA@8.8.4.4:9443#second'
+        def add(text):
+            return act('import',dict(name='iwan0',text=text))['added']
+        self.assertEqual(add(links),2)
+        self.assertEqual(add(base64.b64encode(links.encode()).decode()),0)
+        self.assertEqual(add('proxies:\n  - {name: x, type: ss, server: 1.1.1.1, port: 443, cipher: aes-128-gcm, password: test}'),1)
+        self.assertEqual(add('{"outbounds":[{"type":"trojan","server":"8.8.8.8","server_port":8443,"password":"test","tls":{"enabled":true,"server_name":"example.com"}}]}'),1)
+        self.assertEqual(add('hy2://test@8.8.4.4:443?sni=example.org\ntuic://782fbf2c-cc5c-4b16-a280-b8f152559855:pass@8.8.4.4:443?sni=example.org\nsocks5://test:pass@8.8.8.8:1080'),3)
+        before=self.s.config('iwan0')
+        for bad in ['trojan://test@127.0.0.1:443?sni=x.com','vless://test@8.8.8.8:443?type=ws','trojan://test@8.8.8.8:443?insecure=1']:
+            with self.assertRaises(ValueError):
+                add(links+'\n'+bad)
+        self.assertEqual(before,self.s.config('iwan0'))
+        self.assertNotIn('hidden',str(act('state',{})))
+        self.assertEqual(act('share',dict(name='iwan1',source='iwan0'))['added'],7)
+        self.assertEqual(self.s.config('iwan1')['outbounds'][0]['bind_interface'],'iwan1')
+
+    def test_user_permissions(self):
+        if "with_clash_api" not in subprocess.check_output([self.s.binary,"version"],text=True):
+            self.skipTest("requires sing-box with_clash_api")
+        import relay
+        act=self.s.act
+        act('create',self.sample)
+        act('create',dict(ALT,public=self.sample['public'],listen='127.0.0.1'))
+        u=dict(uid='gamer',port=32900,control=33900,paths=['iwan0','iwan1'],final='AUTO',
+               game='iwan1',quota=10,rules='DOMAIN-SUFFIX,example.org,iwan0\nPORT-RANGE,10-20,REJECT')
+        act('user-save',u)
+        self.assertNotIn('password',str(act('state',{})))
+        record=self.s.users()['gamer']
+        self.assertFalse(relay.valid(record,dict(used=10485760)))
+        self.assertFalse(relay.valid(dict(record,expires=1),{}))
+        for bad in [dict(rules='NETWORK,tcp,iwan2'),dict(port=31080),dict(uid='../../'),dict(paths=['iwan1'],game='iwan0')]:
+            with self.assertRaises(ValueError):
+                act('user-save',dict(u,**bad))
+        with patch('panel.status',return_value='active'):
+            for fmt in FORMATS:
+                url=act('user-link',dict(uid='gamer',format=fmt))['path']
+                code,doc=self.call(url,admin=False,auth=False)
+                self.assertEqual(code,200)
+                for n in inventory(self.root):
+                    self.assertNotIn(n['password'],doc)
+            act('rotate',{})
+            self.assertEqual(self.call(url,admin=False)[0],404)
+            url=act('user-link',dict(uid='gamer',format='links'))['path']
+        self.assertEqual(self.call(url,admin=False)[0],404)
+        with self.assertRaises(ValueError):
+            act('delete',self.sample)
+
     def test_multi_landing(self):
         act=self.s.act
         act('create',self.sample)
