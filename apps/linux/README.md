@@ -264,3 +264,7 @@ sub.example.com {
 在独立 Linux 测试环境预留本机 18770 端口。安装 PyYAML、cryptography、Playwright 和 Chromium。运行 `SING_BOX=/path/to/sing-box CHROMIUM=/path/to/chromium python3 -B smoke_ui.py`。使用带 with_clash_api 的核心。脚本使用临时目录和停用的虚构线路，不拨号。可以用 SHOTS 指定截图目录，设置 MIHOMO 和 GEO_DIR 额外调用 Mihomo 校验下载的配置。
 
 在上一个脚本退出后，运行 `SING_BOX=/path/to/sing-box CHROMIUM=/path/to/chromium python3 -B smoke_live.py`。此脚本用四个本机核心和两个回环源地址，验证浏览器切换后目标收到的新连接来源、原连接继续收发、出站链列表、搜索及断开操作。未调用派网客户端。另用 `SING_BOX=/path/to/sing-box python3 -B -m unittest -q` 运行全套网关测试。主备回归用模拟接口事件驱动真实核心的选择器。
+
+### 本地加密 DNS 验证
+
+在隔离测试环境使用 Python 3.11+、OpenSSL 和 aioquic 1.3.0，执行 `SING_BOX=/path/to/sing-box python3 -B smoke_dns.py`。测试在本地临时创建证书和三个 DNS 服务，将上游地址及受信任证书指向临时服务，检查 DNS 接管、加密解析及证书主机名不匹配时的拒绝行为。测试不访问公网 DNS，不验证实际手机系统是否存在旁路。

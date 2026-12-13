@@ -27,10 +27,11 @@ jobs:
           echo "7c103cb2f9a7dc54cb82962043596718ed27989a478d6405f0939a9b775f889f  $RUNNER_TEMP/sb.tar.gz" | sha256sum -c
           tar xzf "$RUNNER_TEMP/sb.tar.gz" -C "$RUNNER_TEMP"
           export SING_BOX="$RUNNER_TEMP/sing-box-1.12.12-linux-amd64/sing-box"
-          python3 -m pip install PyYAML==6.0.3 cryptography
+          python3 -m pip install PyYAML==6.0.3 cryptography aioquic==1.3.0
           python3 -B test_gateway.py
           python3 -B test_panel.py
           python3 -B test_chain.py
+          python3 -B smoke_dns.py
           export IWAN_ENGINE="$RUNNER_TEMP/iwan-engine"
           curl -fsSL --retry 3 https://raw.githubusercontent.com/zhongyizhu11-jpg/Bnk/a004a0b673218abb92040de6b690d83ac07ef53e/dist/engine/iwan-engine-amd64 -o "$IWAN_ENGINE"
           echo "f06dddb3f62a86c7d1162c868e7411bcf3e9470f09885f4f816e99e0e7bc544f  $IWAN_ENGINE" | sha256sum -c
