@@ -20,7 +20,9 @@ if [[ "${1:-}" == --core ]]; then exit 0; fi
 if [[ "${1:-}" == --check ]]; then
     export DISABLE_SWIFTLINT=1
     xcodebuild -version
-    xcodebuild -project sing-box.xcodeproj -scheme SFI -configuration Release \
+    macro_args=()
+    if [[ "${GITHUB_ACTIONS:-}" == true ]]; then macro_args+=(-skipMacroValidation); fi
+    xcodebuild ${macro_args[@]+"${macro_args[@]}"} -project sing-box.xcodeproj -scheme SFI -configuration Release \
       -destination 'generic/platform=iOS' -derivedDataPath build/DerivedData \
       CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
     app=$(find build/DerivedData/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -print -quit)

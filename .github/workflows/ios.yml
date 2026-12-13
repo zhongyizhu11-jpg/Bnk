@@ -41,4 +41,9 @@ jobs:
         with:
           path: Libbox.xcframework
           key: ios-f2f39e661e5cdc0afa08e5b5a35a2b8a0b736798-v1
+      - uses: actions/cache@v5
+        with:
+          path: ~/Library/Caches/org.swift.swiftpm
+          key: spm-perception-2011-v1
+      - run: git config --global http.version HTTP/1.1
       - run: bash build-ios.sh --check
