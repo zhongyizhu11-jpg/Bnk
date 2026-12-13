@@ -6,7 +6,7 @@ fieldset{border:0;min-width:0;padding:0;margin:12px 0}*{box-sizing:border-box}bo
 </style>
 <header><div><b class="logo">iWAN</b><span>网关管理</span><small>Linux</small><button class="push" id="logout" hidden>退出管理</button></div></header>
 <main>
-<form id="login" class="card"><h1>登录网关</h1><p class="muted">通过 SSH 隧道访问。管理密钥只在当前页面使用。</p><label>管理密钥<input id="key" type="password" autocomplete="off" required></label><button class="primary">登录</button></form>
+<form id="login" class="card"><h1>登录网关</h1><p class="muted">通过 SSH 隧道访问。管理密钥只在当前页面使用。</p><label>管理密钥<input id="key" type="password" autocomplete="off" required></label><label>动态码（启用二次验证后填写）<input id="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label><button class="primary">登录</button></form>
 <div id="app" hidden>
 <nav><button class="active" id="routesTab">线路管理</button><button id="userTab">用户与调度</button><button id="exportTab">客户端与订阅</button><small class="push" id="stamp"></small></nav>
 <section id="routes"><div class="flex"><h1>专线与代理</h1><button id="refresh" class="push">刷新</button><button id="add" class="primary">＋ 新增线路</button></div>
@@ -15,8 +15,8 @@ fieldset{border:0;min-width:0;padding:0;margin:12px 0}*{box-sizing:border-box}bo
 <div id="rows"></div></section>
 <section id="customers" hidden>
 <div class="flex"><h1>用户与跨线调度</h1><button class="push" id="recheck">刷新</button><button class="primary" id="newUser">新增用户</button></div>
-<p class="muted">每个用户使用独立 SS 入口、密钥和策略。多条授权线路会触发经线路访问 www.gstatic.com 的 URL 测试。统计每约 2 秒采样，额度存在误差。</p>
-<div class="stats"><div class="card"><small>系统负载 · 1 分钟</small><strong id="load"></strong></div><div class="card"><small>内存已用</small><strong id="mem"></strong></div><div class="card"><small>在线入口</small><strong id="live"></strong></div></div>
+<p class="muted">每个用户使用独立 SS 入口、密钥和策略。多条授权线路会触发经线路访问 www.gstatic.com 的 URL 测试。质量优选每约 60 秒主动测试授权线路（含单线）。流量约每 2 秒采样，额度存在误差。</p>
+<div class="stats"><div class="card"><small>1 分钟负载</small><strong id="load"></strong></div><div class="card"><small>内存已用</small><strong id="mem"></strong></div><div class="card"><small>在线入口</small><strong id="live"></strong></div></div>
 <div id="people"></div></section>
 <section id="exports" hidden>
 <h1>客户端与订阅</h1><p class="muted">多个客户端共用同一份线路清单。各客户端分别选择出口，策略不会跨设备同步。</p>
@@ -41,7 +41,7 @@ fieldset{border:0;min-width:0;padding:0;margin:12px 0}*{box-sizing:border-box}bo
 <label>本机统计端口<input name="control" type="number" min="1024" max="65535" required></label>
 <label>累计流量上限（MiB，0 不限）<input name="quota" type="number" min="0" max="10000000" required></label></div>
 <p>授权线路</p><div id="choices" class="flex"></div><p class="muted">第一条勾选线路决定入口地址，请先在防火墙限制 SS 端口来源。统计端口只监听回环。</p>
-<div class="grid"><label>默认调度<select name="final"></select></label><label>游戏域名固定线路<select name="game"></select></label></div>
+<div class="grid"><label>AUTO 算法<select name="mode"><option value="latency">核心延迟优选</option><option value="quality">质量优选 · 主动探测</option></select></label><label>默认调度<select name="final"></select></label><label>游戏域名固定线路<select name="game"></select></label></div>
 <label>自定义规则（逐行按优先级匹配，排在游戏规则前）<textarea rows="5" name="rules" placeholder="DOMAIN-SUFFIX,example.org,iwan0&#10;DST-PORT,443,AUTO&#10;NETWORK,udp,REJECT"></textarea></label>
 <small>支持 DOMAIN、DOMAIN-SUFFIX、IP-CIDR、NETWORK、DST-PORT 和 PORT-RANGE。目标为授权线路、AUTO（多线）或 REJECT。</small>
 <p class="notice" id="userError" hidden></p><button class="primary">保存 · 暂不启动</button></form></dialog>
@@ -99,7 +99,9 @@ let token='',state,mode,timer,refreshing=false
 function tell(t){$('toast').textContent=t;$('toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,4200)}
 async function api(op,data={}){
  const download=op.startsWith('download/')
- const r=await fetch(download?'/'+op:'/api/'+op,{method:download?'GET':'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:download?undefined:JSON.stringify(data)})
+ const r=await fetch(download?'/'+op:'/api/'+op,{method:download?'GET':'POST',headers:{Authorization:'Bearer '+token,'X-OTP':$('otp').value,'Content-Type':'application/json'},body:download?undefined:JSON.stringify(data)})
+ if(r.headers.has('X-Session'))token=r.headers.get('X-Session')
+ $('otp').value=''
  if(!r.ok)throw Error((await r.json()).error||'请求失败')
  return download?r.blob():r.json()
 }
@@ -223,7 +225,7 @@ function editor(user){
  const selected=()=>[...$('choices').querySelectorAll(':checked')].map(x=>x.value)
  function adjust(){
  const paths=selected(),final=fields.final.value,game=fields.game.value
- fields.final.replaceChildren(...(paths.length>1?[new Option('跨线延迟优选','AUTO')]:[]),...paths.map(k=>new Option(k,k)))
+ fields.final.replaceChildren(...(paths.length>1?[new Option('跨线自动选择','AUTO')]:[]),...paths.map(k=>new Option(k,k)))
  fields.game.replaceChildren(new Option('跟随默认',''),...paths.map(k=>new Option(k,k)))
  if(paths.includes(final))fields.final.value=final
  if(paths.includes(game))fields.game.value=game
@@ -235,7 +237,7 @@ function editor(user){
  el.append(c,line.name);$('choices').append(el)
  }
  adjust()
- if(user){fields.final.value=user.final;fields.game.value=user.game}
+ if(user){fields.mode.value=user.mode;fields.final.value=user.final;fields.game.value=user.game}
  f.onsubmit=async e=>{
  e.preventDefault()
  const obj=Object.fromEntries(new FormData(f))
@@ -280,10 +282,17 @@ function customers(){
  const s=u.stats,live=u.service==='active'&&Date.now()/1000-s.time<15
  el.querySelector('p').textContent=u.paths.join(' / ')+'　默认 '+u.final+'　游戏 '+(u.game||'跟随默认')+'　用量 '+bytes(s.used??null)+' / '+(u.quota?u.quota+' MiB':'不限')
  el.querySelector('small').textContent=live?'活动连接 '+s.connections+'　'+(s.selected?'优选 '+s.selected+'　':'')+Object.entries(s.delays).map(([k,v])=>k+' '+(v?v+' ms':'未测通')).join(' · '):'暂无实时样本'
- for(const [op,label] of [['start','启用'],['stop','停用'],['edit','编辑'],['link','订阅'],['delete','删除']]){
+ if(live&&s.upRate!==undefined)el.querySelector('small').textContent+='　↑ '+bytes(s.upRate)+'/s　↓ '+bytes(s.downRate)+'/s'
+ if(live)for(const [name,h] of Object.entries(s.health||{})){
+ const line=document.createElement('p')
+ line.textContent=name+' · '+(h.last?h.last+' ms':'探测失败')+' · 耗时波动 '+h.jitter+' ms · HTTP 失败 '+h.failed+'/'+h.count+'　'+h.history.map(n=>n?'▂▃▄▅▆▇'[Math.min(5,Math.floor(n/50))]:'×').join('')
+ el.insertBefore(line,el.lastChild)
+ }
+ for(const [op,label] of [['start','启用'],['stop','停用'],['edit','编辑'],['link','订阅'],['rotate','更换密钥'],['delete','删除']]){
  const b=document.createElement('button');b.textContent=label
  b.onclick=async()=>{
  if(op==='link')return distribute(u)
+ if(op==='rotate'&&u.service==='active')return tell('请先停用，换密钥后旧订阅与节点将失效')
  if(op==='edit')return u.service==='active'?tell('请先停用'):editor(u)
  if(!confirm('确定'+label+'用户 '+u.uid+'？'))return
  try{await api('user-'+op,{uid:u.uid});await refresh()}catch(e){tell(e.message)}
@@ -295,6 +304,7 @@ function customers(){
 $('newUser').onclick=()=>editor()
 $('recheck').onclick=()=>refresh().catch(e=>tell(e.message))
 
+const snapshots=new Map()
 function render(){
  customers()
  const list=state.lines
@@ -308,6 +318,12 @@ function render(){
  const badge=el.querySelector('.badge');badge.textContent=line.ready?'接口就绪':'接口未就绪';badge.classList.toggle('ok',line.ready)
  el.querySelector('p').textContent='代理入口 '+(line.public.includes(':')?'['+line.public+']':line.public)+':'+line.listen_port+'　隧道 IPv4 '+(line.ips.join('、')||'—')+'　隧道 '+units[line.tunnel]+' · 代理进程 '+units[line.proxy]
  el.querySelector('small').textContent='接收 '+bytes(line.traffic[0])+'　发送 '+bytes(line.traffic[1])+'　MTU '+line.mtu+'　出口配置 · '+exits[line.egress]+(line.landing?' · '+line.landing:'')+(line.extra_port?'　直出端口 '+line.extra_port:'')
+ const previous=snapshots.get(line.name),now=Date.now()
+ if(previous&&now-previous.at>=1000&&line.traffic.every((v,i)=>v!==null&&previous.data[i]!==null&&v>=previous.data[i])){
+ const rates=line.traffic.map((v,i)=>bytes((v-previous.data[i])*1000/(now-previous.at))+'/s')
+ el.querySelector('small').textContent+='　↓ '+rates[0]+' ↑ '+rates[1]
+ }
+ snapshots.set(line.name,{data:line.traffic,at:now})
  if(Object.keys(line.policy).length)el.querySelector('small').textContent+='　VPS 分流 · '+Object.entries(line.policy).map(([k,v])=>services[k]+' → '+new Map(targets(line)).get(v)).join('、')
  for(const [op,title] of [['start','启动'],['stop','停止'],['edit','编辑'],['account','账号'],['labels','订阅名称'],['split','VPS 分流'],['dedicated','直出端口'],['egress','落地'],['batch','批量导入'],['rekey','更换代理密码'],['delete','删除']]){
  if(['split','dedicated'].includes(op)&&line.egress==='direct')continue
@@ -365,7 +381,7 @@ $('login').onsubmit=async e=>{e.preventDefault();token=$('key').value.trim();$('
  for(const [key,[label]] of Object.entries(state.formats))$('fmt').add(new Option(label,key))
  $('fmt').onchange=()=>{$('hint').textContent=state.formats[$('fmt').value][2];$('guide').hidden=!$('fmt').value.endsWith('rules')};$('fmt').onchange()
  }catch(e){tell(e.message);token=''}}
-$('logout').onclick=()=>location.reload()
+$('logout').onclick=async()=>{try{await api('logout')}finally{location.reload()}}
 $('refresh').onclick=()=>refresh().catch(e=>tell(e.message))
 setInterval(()=>{if(token&&!document.hidden&&!document.querySelector('dialog[open]')&&$('exports').hidden)refresh().catch(()=>$('stamp').textContent='状态更新失败')},15000)
 $('download').onclick=async()=>{try{const fmt=$('fmt').value,a=document.createElement('a')

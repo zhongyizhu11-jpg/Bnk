@@ -21,7 +21,7 @@ if [[ $mode == --upgrade ]]; then
     umask 077
   fi
   backup=$(mktemp -d)
-  files=(panel.py subscriptions.py panel.html relay.py landing.py ops.py)
+  files=(panel.py subscriptions.py panel.html relay.py landing.py ops.py gateway.py login.py)
   for f in "${files[@]}"; do if [[ -f "$app/$f" ]]; then cp -p "$app/$f" "$backup/"; fi; done
   rollback(){
     echo "升级失败，恢复原面板文件" >&2

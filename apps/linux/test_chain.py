@@ -16,6 +16,41 @@ LOCAL='127.0.0.1'
 
 
 class Loopback(unittest.TestCase):
+    def test_quality_switch(self):
+        import relay
+        if 'with_clash_api' not in subprocess.check_output([os.environ['SING_BOX'],'version'],text=True):
+            self.skipTest('requires sing-box with_clash_api')
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        def port():
+            with socket.socket() as s:
+                s.bind((LOCAL,0))
+                return s.getsockname()[1]
+        lines={}
+        for name in ('iwan0','iwan1'):
+            node,cfg=gateway.pair(LOCAL,LOCAL,name,port())
+            lines[name]=dict(node=node,inbound=cfg['inbounds'][0])
+        u=relay.build(dict(uid='alice',port=port(),control=port(),paths=list(lines),rules='',mode='quality',final='AUTO'),lines)
+        self.start_core(u['config'],u['node']['port'])
+        watch=relay.Watch(u)
+        for _ in range(100):
+            try:
+                if relay.sample(u,0)['selected']=='iwan0':
+                    break
+            except ConnectionRefusedError:
+                pass
+            time.sleep(.03)
+        else:
+            self.fail('controller did not start')
+        watch.update(dict(iwan0=110,iwan1=90),190)
+        self.assertEqual(watch.selected,'iwan0')
+        watch.update(dict(iwan0=0,iwan1=70),250)
+        self.assertEqual(watch.selected,'iwan0')
+        watch.update(dict(iwan0=0,iwan1=60),310)
+        self.assertEqual(relay.sample(u,0)['selected'],'iwan1')
+        watch.update(dict(iwan0=1,iwan1=120),350)
+        self.assertEqual(watch.selected,'iwan1')
+        self.assertEqual(watch.report['iwan0']['failed'],2)
     def test_accounting(self):
         import relay
         if 'with_clash_api' not in subprocess.check_output([os.environ['SING_BOX'],'version'],text=True):

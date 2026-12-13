@@ -220,6 +220,8 @@ def host_info():
 class Store:
     def __init__(self,root,binary):
         self.root,self.binary=root,binary
+        self.sessions={}
+        self.last_login,self.retry=-1,0
         root.mkdir(mode=0o700,exist_ok=True)
         g.require(not root.is_symlink() and root.stat().st_uid==os.geteuid() and not root.stat().st_mode&0o077,
                   '配置目录必须由当前用户独占，权限 0700')
@@ -230,6 +232,30 @@ class Store:
         g.require(len(self.admin)>=40,'管理密钥异常')
         if (root/'.pending').exists():
             self.restore()
+
+    def authenticate(self,header,code,local):
+        import time
+        secret=self.root/'otp.key'
+        key_ok=secrets.compare_digest(header,'Bearer '+self.admin)
+        if local or not secret.exists():
+            return key_ok,None
+        now=time.time()
+        with LOCK:
+            self.sessions={k:v for k,v in self.sessions.items() if v>now}
+            if header in self.sessions:
+                return True,None
+            if not key_ok or now<self.retry or not code:
+                return False,None
+            self.retry=now+2
+            counter=int(now//30)
+            if counter<=self.last_login or not secrets.compare_digest(g.otp(secret.read_text().strip(),counter),code):
+                return False,None
+            if len(self.sessions)>=12:
+                self.sessions.pop(next(iter(self.sessions)))
+            self.last_login=counter
+            token=secrets.token_urlsafe(32)
+            self.sessions['Bearer '+token]=now+3600
+            return True,token
 
     def link(self,fmt):
         key=(self.root/'feed.key').read_text().strip().encode()
@@ -296,7 +322,7 @@ class Store:
     def user_state(self,user):
         stats=relay.metrics(user)
         return dict({k:user[k] for k in ('uid','control','paths','game','rules','quota','expires')},
-                    port=user['node']['port'],final=user['config']['route']['final'],
+                    mode=user.get('mode','latency'),port=user['node']['port'],final=user['config']['route']['final'],
                     stats=stats,valid=relay.valid(user,stats),service=status(user['uid'],'user'))
 
     def identifier_link(self,user,fmt):
@@ -342,6 +368,11 @@ class Store:
             g.require(relay.valid(user,relay.metrics(user)),'已过期或超额')
             for cmd in ('enable','start'):
                 g.require(service(uid,'user',cmd).returncode==0,'启用失败')
+            return {}
+        if op=='user-rotate':
+            g.require(status(uid,'user') in ('inactive','failed'),'请先停用用户')
+            user['config']['inbounds'][0]['password']=user['node']['password']=secrets.token_urlsafe(32)
+            self.commit({path:json.dumps(user)})
             return {}
         g.require(op in ('user-delete','user-stop'),'无此操作')
         for cmd in ('disable','stop'):
@@ -589,6 +620,8 @@ class API(BaseHTTPRequestHandler):
         self.send_response(status_code)
         self.send_header('Content-Type',ctype+'; charset=utf-8')
         self.send_header('Content-Length',str(len(content)))
+        if getattr(self,'session_token',None):
+            self.send_header('X-Session',self.session_token)
         self.send_header('Cache-Control','no-store')
         self.send_header('Referrer-Policy','no-referrer')
         self.send_header('X-Content-Type-Options','nosniff')
@@ -613,8 +646,15 @@ class API(BaseHTTPRequestHandler):
                 return self.reply(403,{})
             if not post and self.path=='/':
                 return self.reply(200,(HERE/'panel.html').read_text(),'text/html')
-            if not secrets.compare_digest('Bearer '+store.admin,self.headers.get('Authorization','')):
-                return self.reply(401,{'error':'管理密钥无效'})
+            auth=self.headers.get('Authorization','')
+            ok,self.session_token=store.authenticate(auth,self.headers.get('X-OTP','') if self.path=='/api/state' else '',
+                                                    isinstance(self.server,socketserver.ThreadingUnixStreamServer))
+            if not ok:
+                return self.reply(401,{'error':'管理密钥或动态码无效，或登录已过期'})
+            if post and self.path=='/api/logout':
+                with LOCK:
+                    store.sessions.pop(auth,None)
+                return self.reply(200,{})
             if not post and self.path.startswith('/download/'):
                 return self.download(self.path[10:])
             if not post or not self.path.startswith('/api/'):

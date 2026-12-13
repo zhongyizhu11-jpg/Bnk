@@ -86,6 +86,15 @@ jobs:
           login.request('/api/user-delete',user)
           assert not login.request('/api/state',{})['users']
           PYUSER
+          snapshot=$(sudo find /var/backups/iwan-gateway -name 'backup-*.enc' | head -1)
+          sudo systemctl stop iwan-panel
+          printf 'RESTORE\n' | sudo /usr/local/sbin/iwan-ops restore "$snapshot"
+          sudo test ! -e /etc/iwan-gateway/iwan0.conf
+          sudo systemctl start iwan-panel
+          sudo /usr/local/sbin/iwan-ops status
+          printf 'REMOVE\n' | sudo /usr/local/sbin/iwan-ops uninstall
+          sudo test -f /etc/iwan-gateway/admin.key
+          sudo test ! -e /usr/local/lib/iwan-gateway/panel.py
       - name: Package gateway without credentials or third party executables
         run: tar czf "$RUNNER_TEMP/iwan-linux-gateway.tar.gz" README.md *.py *.sh panel.html iwan-*.service iwan-maintenance.timer
       - uses: actions/upload-artifact@v6

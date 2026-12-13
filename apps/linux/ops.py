@@ -20,7 +20,7 @@ import login
 
 KEY=Path('/etc/iwan-backup.key')
 DEST=Path('/var/backups/iwan-gateway')
-FILES=r'(admin\.key|feed\.key|sources\.json|profiles\.json|nodes\.json|Stash\.yaml|iwan[0-9]{1,4}\.(conf|json)|user-[a-z][a-z0-9_]{0,23}\.json)'
+FILES=r'(admin\.key|otp\.key|feed\.key|sources\.json|profiles\.json|nodes\.json|Stash\.yaml|iwan[0-9]{1,4}\.(conf|json)|user-[a-z][a-z0-9_]{0,23}\.json)'
 
 
 def read_private(path):
@@ -144,12 +144,99 @@ def source():
     write(path,json.dumps(sources))
 
 
+def subscription_site(domain):
+    g.require(len(domain)<=253 and '.' in domain and all(
+        re.fullmatch('[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?',v) for v in domain.split('.'))
+        and domain.split('.')[-1].isalpha(),'域名无效')
+    return domain+""" {
+    @feed {
+        method GET
+        path /sub/*
+    }
+    handle @feed {
+        reverse_proxy 127.0.0.1:18771
+    }
+    handle {
+        respond 404
+    }
+}
+"""
+
+
+def https():
+    domain=input('订阅域名（请先完成 DNS 解析和 80/443 放行）：').strip().lower()
+    site=subscription_site(domain)
+    file=Path('/etc/caddy/Caddyfile')
+    g.require(not file.exists() and not shutil.which('caddy'),'已有 Caddy 请使用手动合并')
+    active=subprocess.check_output(['ss','-H','-ltn','sport = :80 or sport = :443'],text=True)
+    g.require(not active,'端口占用')
+    g.require(input('将安装 Caddy 并向证书机构申请公开证书，确认请输入 HTTPS：')=='HTTPS','已取消')
+    os.umask(0o022)
+    subprocess.run(['apt-get','update'],check=True)
+    subprocess.run(['apt-get','install','-y','--no-install-recommends','caddy'],check=True)
+    os.umask(0o077)
+    previous=file.read_bytes()
+    write(file,site)
+    file.chmod(0o644)
+    try:
+        subprocess.run(['caddy','validate','--config',str(file)],check=True)
+        subprocess.run(['systemctl','enable','caddy'],check=True)
+        subprocess.run(['systemctl','restart','caddy'],check=True)
+    except Exception:
+        file.write_bytes(previous)
+        subprocess.run(['systemctl','restart','caddy'])
+        raise
+    print('已启动证书申请。确认 TLS 签发成功后再使用 https://'+domain)
+
+
+def uninstall():
+    g.require(input('将停止网关并移除网关程序，保留凭据、备份及第三方服务。输入 REMOVE 继续：')=='REMOVE','已取消')
+    system=['systemctl']
+    subprocess.run(system+['disable','--now','iwan-maintenance.timer'],check=True)
+    subprocess.run(system+['stop','iwan-maintenance.service'],check=True)
+    subprocess.run(system+['disable','--now','iwan-panel.service'],check=True)
+    backup()
+    for pattern,prefix in [('user-*.json','user'),('iwan*.conf','proxy'),('iwan*.conf','tunnel')]:
+        for item in g.ROOT.glob(pattern):
+            ident=item.stem.removeprefix('user-')
+            g.require(re.fullmatch('[a-z][a-z0-9_]{0,23}',ident),'名称错误')
+            subprocess.run(system+['disable','--now','iwan-'+prefix+'@'+ident+'.service'],check=True)
+    for name in ('tunnel@.service','proxy@.service','user@.service','panel.service',
+                 'maintenance.timer','maintenance.service'):
+        (Path('/etc/systemd/system')/('iwan-'+name)).unlink(missing_ok=True)
+    for name in ('login','ops'):
+        link=Path('/usr/local/sbin/iwan-'+name)
+        if link.is_symlink() and str(link.resolve())=='/usr/local/lib/iwan-gateway/'+name+'.py':
+            link.unlink()
+    for name in ('gateway.py','subscriptions.py','panel.py','landing.py','relay.py','login.py','ops.py','panel.html','sdwand'):
+        (Path('/usr/local/lib/iwan-gateway')/name).unlink(missing_ok=True)
+    subprocess.run(system+['daemon-reload'],check=True)
+    print('网关已停用。继续保留 /etc/iwan-gateway、备份、密钥、sing-box 与独立反向代理，请自行核对。')
+
+
 def main():
     os.umask(0o077)
     g.require(os.geteuid()==0,'仅限管理员')
-    action=sys.argv[1] if len(sys.argv)>1 else input('login 登录 / status 状态 / source 配订阅 / sync 更新 / backup 备份 / restore 恢复 / timer 开启定时 / off 关闭定时\n选择：').strip()
+    action=sys.argv[1] if len(sys.argv)>1 else input('login 登录 / status 状态 / source 配订阅 / sync 更新 / backup 备份 / restore 恢复 / otp 二次验证 / timer 开启定时 / off 关闭定时 / https 配置证书 / uninstall 停用卸载\n选择：').strip()
     if action=='login':
         login.run()
+    elif action=='https':
+        https()
+    elif action=='uninstall':
+        uninstall()
+    elif action=='otp':
+        import base64,secrets
+        path=g.ROOT/'otp.key'
+        if path.exists():
+            g.require(input('输入 OFF 关闭动态码：')=='OFF','已取消')
+            path.unlink()
+        else:
+            key=base64.b32encode(secrets.token_bytes(20)).decode()
+            print('请将密钥录入验证器，SHA1，6 位，30 秒。不要截图或分享。')
+            print(key)
+            g.require(secrets.compare_digest(getpass.getpass('当前动态码：'),g.otp(key,int(time.time()//30))),'动态码错误')
+            g.save(path,key)
+        subprocess.run(['systemctl','restart','iwan-panel'],check=True)
     elif action=='status':
         for row in login.state():
             print(row['name'],row['tunnel'],row['proxy'],row['traffic'])

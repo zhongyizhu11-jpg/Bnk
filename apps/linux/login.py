@@ -14,6 +14,7 @@ import time
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import gateway as g
 
+OFFICIAL=Path('/etc/sdwan/iwan.conf')
 SITE=Path('/etc/iwan-site.json')
 NAME='iwan0'
 
@@ -63,6 +64,21 @@ def first_line():
         data=json.loads(SITE.read_text())
         g.require(isinstance(data,dict) and set(data)<=set(
             'server port mtu srlinks encrypt srpassword public listen listen_port'.split()),'预设包含不支持的字段')
+    elif OFFICIAL.exists():
+        import configparser
+        st=OFFICIAL.lstat()
+        g.require(OFFICIAL.is_file() and not OFFICIAL.is_symlink() and st.st_uid==0
+                  and not st.st_mode&0o077 and st.st_size<65536,'官方预设权限错误')
+        parser=configparser.ConfigParser(interpolation=None)
+        try:
+            parser.read_string(OFFICIAL.read_text())
+        except configparser.Error:
+            raise ValueError('官方预设格式错误') from None
+        g.require(NAME in parser,'缺少 iwan0 参数')
+        data={k:v for k,v in parser[NAME].items() if k in ('server','port','mtu','srlinks','encrypt','srpassword')}
+        if parser[NAME].get('srencryptmode','0')=='0':
+            data.pop('srpassword',None)
+        print('已从官方 iwan0 配置读取拨号参数，不沿用旧账号和密码。')
     else:
         print('尚无入口预设。首次需核对派网 Linux 拨号参数。回车可退出，安装结果会保留。')
         host=input('派网入口 IP：').strip()

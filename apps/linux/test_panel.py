@@ -15,7 +15,37 @@ from test_gateway import SAMPLE, ALT
 
 
 class Panel(unittest.TestCase):
+    def test_vendor_preset(self):
+        import login
+        from unittest.mock import Mock
+        site=Mock()
+        site.lstat.return_value=Mock(st_uid=0,st_mode=0o600,st_size=128)
+        site.is_symlink.return_value=False
+        site.read_text.return_value=panel.g.line(dict(self.sample))
+        with patch.object(login,'SITE',self.root/'missing'),patch.object(login,'OFFICIAL',site),patch.object(login,'addresses',return_value=['8.8.8.8']):
+            data=login.first_line()
+            self.assertEqual(data['server'],self.sample['server'])
+            self.assertNotIn('password',data)
+            self.assertNotIn('username',data)
+    def test_admin_otp(self):
+        import time
+        key='GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ'
+        self.assertEqual(panel.g.otp(key,1),'287082')
+        panel.g.save(self.root/'otp.key',key)
+        auth='Bearer '+self.s.admin
+        self.assertEqual(self.call('/api/state',{})[0],401)
+        with patch('time.time',return_value=59):
+            ok,token=self.s.authenticate(auth,'287082',False)
+            self.assertTrue(ok)
+            self.assertTrue(self.s.authenticate('Bearer '+token,'',False)[0])
+            self.assertFalse(self.s.authenticate(auth,'287082',False)[0])
+        self.assertFalse(self.s.authenticate('Bearer '+token,'',False)[0])
+        self.assertTrue(self.s.authenticate(auth,'',True)[0])
     def test_backup(self):
+        import ops
+        self.assertIn("127.0.0.1:18771",ops.subscription_site("sub.example.org"))
+        with self.assertRaises(ValueError):
+            ops.subscription_site("example.org\n:1234")
         import ops
         from cryptography.fernet import InvalidToken
         with patch.object(ops,'KEY',self.root.parent/'key'),patch.object(ops,'DEST',self.root.parent/'backups'),patch.object(panel.g,'ROOT',self.root):
@@ -95,6 +125,8 @@ class Panel(unittest.TestCase):
             self.assertEqual(self.call(url,admin=False)[0],404)
             url=act('user-link',dict(uid='gamer',format='links'))['path']
         self.assertEqual(self.call(url,admin=False)[0],404)
+        act('user-rotate',u)
+        self.assertNotEqual(record['node']['password'],self.s.users()['gamer']['node']['password'])
         with self.assertRaises(ValueError):
             act('delete',self.sample)
 

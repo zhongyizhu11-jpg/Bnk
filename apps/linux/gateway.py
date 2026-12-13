@@ -22,6 +22,15 @@ ARCH = {'x86_64':'x86','aarch64':'arm'}
 ROOT = Path('/etc/iwan-gateway')
 
 
+def otp(secret,counter):
+    import base64
+    import hmac
+    data=hmac.digest(base64.b32decode(secret),counter.to_bytes(8,'big'),'sha1')
+    offset=data[-1]&15
+    number=int.from_bytes(data[offset:offset+4],'big')&0x7fffffff
+    return str(number%1000000).zfill(6)
+
+
 def require(ok, message):
     if not ok:
         raise ValueError(message)
