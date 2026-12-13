@@ -10,8 +10,31 @@ case "$(uname -m)" in
  *) fail "仅支持 amd64 / arm64" ;;
 esac
 mode=${1:-install}
+if [[ $mode == --upgrade ]]; then
+  app=/usr/local/lib/iwan-gateway
+  [[ $EUID == 0 && -f "$app/login.py" && -f /etc/iwan-gateway/admin.key ]] || fail "需要已安装的 Beta 1 网关和 root 权限"
+  systemctl is-active --quiet iwan-panel || fail "请先确认原面板已启动"
+  backup=$(mktemp -d)
+  files=(panel.py subscriptions.py panel.html)
+  for f in "${files[@]}"; do cp -p "$app/$f" "$backup/"; done
+  rollback(){
+    echo "升级失败，恢复原面板文件" >&2
+    systemctl stop iwan-panel || true
+    for f in "${files[@]}"; do cp -p "$backup/$f" "$app/"; done
+    systemctl start iwan-panel
+  }
+  trap rollback EXIT
+  systemctl stop iwan-panel
+  for f in "${files[@]}"; do install -m 644 "$f" "$app/$f"; done
+  systemctl start iwan-panel
+  /usr/bin/python3 -IB -c 'import sys; sys.path.insert(0,"/usr/local/lib/iwan-gateway"); import login; login.state()'
+  trap - EXIT
+  rm -rf "$backup"
+  echo "面板升级完成。原线路未重启，请刷新管理页面。"
+  exit 0
+fi
 if [[ $mode != --check ]]; then
-  [[ $mode == install ]] || fail "仅支持 install 或 --check"
+  [[ $mode == install ]] || fail "仅支持 install、--upgrade 或 --check"
   [[ $EUID == 0 && -t 0 ]] || fail "请在 VPS 交互终端用 sudo 运行"
   [[ -c /dev/net/tun && -d /run/systemd/system ]] || fail "需要 systemd 和 TUN"
   if [[ -x /usr/local/sbin/iwan-login && -f /usr/local/lib/iwan-gateway/login.py ]]; then

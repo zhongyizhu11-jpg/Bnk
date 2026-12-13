@@ -15,6 +15,53 @@ from test_gateway import SAMPLE, ALT
 
 
 class Panel(unittest.TestCase):
+    def test_multi_landing(self):
+        act=self.s.act
+        act('create',self.sample)
+        base=dict(name='iwan0',kind='trojan',host='8.8.8.8',exit_port=443,
+                  sni='example.org',secret='never-export-this')
+        act('egress',base)
+        act('pool',dict(base,title='落地乙',host='8.8.4.4'))
+        def state():
+            return act('state',{})['lines'][0]
+        tag=state()['pool'][1]['tag']
+        req=dict(name='iwan0',target=tag)
+        selected=dict(netflix=tag,media='exit',game='via-iwan',ai='best',udp=tag)
+        act('split',dict(base,policy=selected))
+        act('pin',dict(req,pin_port=32004))
+        act('dedicated',dict(base,extra_port=32005))
+        act('pin',dict(base,target='exit',pin_port=32006))
+        act('labels',dict(base,label='入口甲',landing='默认甲'))
+        act('edit',dict(self.sample,mtu=1380))
+        cfg=self.s.config('iwan0')
+        self.assertEqual(state()['policy'],selected)
+        self.assertEqual(state()['pool'][1]['port'],32004)
+        self.assertEqual(state()['extra_port'],32005)
+        self.assertEqual(cfg['outbounds'][-1]['outbounds'],['exit',tag])
+        self.assertEqual(cfg['outbounds'][2]['detour'],'via-iwan')
+        self.assertEqual(cfg['outbounds'][0]['bind_interface'],'iwan0')
+        self.assertNotIn(base['secret'],str(state()))
+        for fmt in FORMATS:
+            self.assertNotIn(base['secret'],self.s.export(fmt))
+        doc=yaml.safe_load(self.s.export('stashrules'))
+        self.assertEqual({n['port'] for n in doc['proxies']},{31080,32004,32005,32006})
+        self.assertIn('落地乙',str(doc))
+        self.assertEqual(len({n['password'] for n in doc['proxies']}),4)
+        for op,payload in [('egress',dict(base,kind='direct')),('pin',dict(req,pin_port=32005)),
+                           ('pool',dict(req,kind='direct')),('pool',dict(base,title='落地乙')),
+                           ('split',dict(base,policy={'ai':'unknown'}))]:
+            with self.assertRaises(ValueError):
+                act(op,payload)
+            self.assertEqual(self.s.config('iwan0'),cfg)
+        act('split',dict(base,policy={'ai':'best'}))
+        with self.assertRaises(ValueError):
+            act('pool',dict(req,kind='direct'))
+        act('split',dict(base,policy={}))
+        act('pool',dict(req,kind='direct'))
+        self.assertEqual(len(state()['pool']),1)
+        self.assertNotIn('32004',self.s.export('stashrules'))
+        self.assertNotIn(tag,str(self.s.config('iwan0')))
+
     def test_cli_local_socket(self):
         import login
         srv=panel.cli_server(self.s)

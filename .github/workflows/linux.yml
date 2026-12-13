@@ -58,6 +58,7 @@ jobs:
             curl -fsS http://127.0.0.1:18770/ -o "$RUNNER_TEMP/page.html"
             grep -q '登录网关' "$RUNNER_TEMP/page.html"
           done
+          sudo bash "$RUNNER_TEMP/iwan-install.sh" --upgrade
           sudo systemctl restart iwan-panel
           sudo /usr/bin/python3 -IB -c 'import sys; sys.path.insert(0,"/usr/local/lib/iwan-gateway"); import login; assert login.state()==[]'
       - name: Package gateway without credentials or third party executables

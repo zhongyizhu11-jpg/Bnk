@@ -91,7 +91,7 @@ BUSINESS = {
 
 def mobile(nodes, profiles, configs):
     """Keep additional unchained listeners out of all automatic groups."""
-    proxies, direct, chain, primary = [], [], [], []
+    proxies, direct, chain, primary, pinned = [], [], [], [], []
     for n in nodes:
         name=n['name']
         cfg=configs[name]
@@ -99,20 +99,32 @@ def mobile(nodes, profiles, configs):
         title=(profile.get('label') or '专线')+' · '+name
         landed=cfg['route']['final']=='exit'
         label=title+' → '+(profile.get('landing') or '落地') if landed else title
+        if any(r.get('inbound')=='phone' and r.get('action')=='route' for r in cfg['route']['rules']):
+            label=title+' · VPS 分流'
         proxies.append(dict(n,name=label))
         primary.append(label)
         (chain if landed else direct).append(label)
-        if len(cfg['inbounds'])==2:
-            extra=cfg['inbounds'][1]
-            gateway.require(landed and extra['tag']=='dedicated','独立入口配置无效')
-            proxies.append(dict(n,name=title,port=extra['listen_port'],password=extra['password']))
-            direct.append(title)
+        for extra in cfg['inbounds'][1:]:
+            gateway.require(landed,'独立入口配置无效')
+            if extra['tag']=='dedicated':
+                display=title
+                direct.append(display)
+            else:
+                tag=extra['tag'].removeprefix('fixed-')
+                gateway.require(extra['tag'].startswith('fixed-') and any(
+                    rule.get('inbound')==extra['tag'] and rule.get('outbound')==tag
+                    for rule in cfg['route']['rules']),'固定入口配置无效')
+                target=(profile.get('landing') or '默认落地') if tag=='exit' else profile['names'][tag]
+                display=f"{title} → {target} · 固定 {extra['listen_port']}"
+                pinned.append(display)
+            proxies.append(dict(n,name=display,port=extra['listen_port'],password=extra['password']))
     groups=[]
     def add(title,items,kind='select',**params):
         if items:
             groups.append(dict(name=title,type=kind,proxies=items,**params))
     add('专线直出',direct)
     add('链式代理',chain)
+    add('固定落地',pinned)
     add('手动线路',primary)
     if len(primary)>1:
         check=dict(url='https://www.gstatic.com/generate_204',interval=300)
@@ -126,7 +138,7 @@ def mobile(nodes, profiles, configs):
     for group,domains in BUSINESS.items():
         # A fixed node is the initial gaming choice, independent of load balancing.
         options=primary+['出口'] if group=='游戏加速' else ['出口']+primary
-        add(group,options+choices+['DIRECT'])
+        add(group,options+pinned+choices+['DIRECT'])
         rules.extend('DOMAIN-SUFFIX,'+domain+','+group for domain in domains)
     rules.extend(['DOMAIN-SUFFIX,cn,国内网络','GEOIP,CN,国内网络','MATCH,出口'])
     doc={'mode':'rule','proxies':proxies,'proxy-groups':groups,'rules':rules}

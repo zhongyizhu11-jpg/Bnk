@@ -54,6 +54,8 @@ fieldset{border:0;min-width:0;padding:0;margin:12px 0}*{box-sizing:border-box}bo
 <label>派网账号<input name="username" required></label>
 <label>派网密码<input name="password" type="password" autocomplete="new-password" required></label>
 </fieldset>
+<fieldset id="pinFields"><label>独立 SS 端口（留空关闭）<input name="pin_port" type="number" min="1024" max="65535"></label></fieldset>
+<fieldset id="poolFields"><label>附加落地名称<input name="title" maxlength="32" required></label></fieldset>
 <fieldset id="exitFields">
 <label>出口模式<select name="kind" id="kind"><option value="direct">由派网选路（移除本机落地）</option><option value="shadowsocks">Shadowsocks</option><option value="trojan">Trojan + TLS</option><option value="vless">VLESS + TLS</option></select></label>
 <fieldset id="hop" class="grid">
@@ -113,26 +115,41 @@ $('kind').onchange=()=>{
 }
 $('cancel').onclick=()=>$('settings').close()
 $('settings').onclose=()=>$('options').reset()
-const services={game:'游戏域名',media:'流媒体域名',ai:'AI 服务域名',udp:'其余 UDP'}
+const services={youtube:'YouTube',netflix:'Netflix',telegram:'Telegram',github:'GitHub',game:'游戏域名',media:'流媒体域名',ai:'AI 服务域名',udp:'其余 UDP'}
 for(const [key,title] of Object.entries(services)){
  const label=document.createElement('label'),select=document.createElement('select')
  label.textContent=title;select.name=key
- for(const [value,text] of [['','不设置'],['via-iwan','专线直出'],['exit','经落地']])select.add(new Option(text,value))
+
  label.append(select);$('splitFields').append(label)
 }
-function options(line,op){
+function targets(line){
+ const choices=[['','不设置'],['via-iwan','专线直出']]
+ for(const item of line.pool)choices.push([item.tag,(item.tag==='exit'&&item.title!=='默认落地'?'默认 · ':'')+item.title])
+ if(line.pool.length>1)choices.push(['best','所有落地 · 延迟优选'])
+ return choices
+}
+function options(line,op,item){
  const form=$('options')
  form.reset()
- const titles={split:'VPS 分流',account:'更换专线账号',egress:'设置落地',labels:'订阅名称',dedicated:'增加专线直出'}
+ const titles={pool:item?'更换附加落地':'添加落地',pin:'固定落地 · '+(item?.title||''),split:'VPS 分流',account:'更换专线账号',egress:'设置落地',labels:'订阅名称',dedicated:'增加专线直出'}
  $('heading').textContent=titles[op]+' · '+line.name
- for(const k of ['account','labels','dedicated','split'])toggle($(k+'Fields'),op!==k)
- for(const key of Object.keys(services))form.elements.namedItem(key).value=line.policy[key]||''
- toggle($('exitFields'),op!=='egress')
+ for(const k of ['account','labels','dedicated','split','pin','pool'])toggle($(k+'Fields'),op!==k)
+ for(const key of Object.keys(services)){
+ const sel=form.elements.namedItem(key)
+ sel.replaceChildren(...targets(line).map(([value,text])=>new Option(text,value)))
+ sel.value=line.policy[key]||''
+ }
+ toggle($('exitFields'),!['egress','pool'].includes(op))
+ form.elements.namedItem('pin_port').value=item?.port||''
+ form.elements.namedItem('title').value=item?.title||''
+ $('kind').options[0].hidden=$('kind').options[0].disabled=op==='pool'||line.pool.length>1
  for(const k of ['label','landing','extra_port'])form.elements.namedItem(k).value=line[k]||''
  form.elements.namedItem('landing').disabled=line.egress==='direct'
- $('kind').value=line.egress;$('kind').onchange()
+ $('kind').value=op==='pool'?(item?.kind||'shadowsocks'):line.egress;$('kind').onchange()
  $('instructions').textContent={
- split:'只作用于主端口，影响所有客户端。先匹配已设置的域名，再匹配 UDP，剩余经落地。直出绕过本机落地，仍走派网。无法识别域名的连接不匹配域名规则。全部选不设置可关闭。',
+ pool:'使用当前专线连接此落地。保存后在 VPS 分流中指定业务，或设置固定端口。更换时请重新填写连接参数。',
+ pin:'此端口仅走指定落地，跳过主端口分流。请限制防火墙来源并更新业务分流订阅。留空将关闭此端口。',
+ split:'主端口按单项域名、业务分类、其余 UDP 顺序匹配，未命中走默认落地。优选会经所有落地测试 www.gstatic.com。选直出仍经派网。',
  account:'沿用已有入口和路径。保存后需启动线路验证账号，不会从后台拉取新线路。',
  egress:'切回派网选路会移除附加直出端口和 VPS 分流。更换落地后请重新设置落地名称。',
  labels:'业务分流订阅使用此名称。支持中文、英文、数字、空格和 _ . - 。更名后请更新订阅并检查策略选择。',
@@ -143,6 +160,7 @@ function options(line,op){
  e.preventDefault()
  const values=Object.fromEntries(new FormData(form))
  const payload=op==='split'?{policy:Object.fromEntries(Object.entries(values).filter(([k,v])=>k in services&&v))}:values
+ if(item)payload.target=item.tag
  try{await api(op,{name:line.name,...payload});$('settings').close();tell(op==='labels'?'名称已保存，请更新业务分流订阅':'已保存，请启动线路验证');await refresh()}
  catch(err){$('optionsError').hidden=false;$('optionsError').textContent=err.message}
  }
@@ -161,7 +179,7 @@ function render(){
  const badge=el.querySelector('.badge');badge.textContent=line.ready?'接口就绪':'接口未就绪';badge.classList.toggle('ok',line.ready)
  el.querySelector('p').textContent='代理入口 '+(line.public.includes(':')?'['+line.public+']':line.public)+':'+line.listen_port+'　隧道 IPv4 '+(line.ips.join('、')||'—')+'　隧道 '+units[line.tunnel]+' · 代理进程 '+units[line.proxy]
  el.querySelector('small').textContent='接收 '+bytes(line.traffic[0])+'　发送 '+bytes(line.traffic[1])+'　MTU '+line.mtu+'　出口配置 · '+exits[line.egress]+(line.landing?' · '+line.landing:'')+(line.extra_port?'　直出端口 '+line.extra_port:'')
- if(Object.keys(line.policy).length)el.querySelector('small').textContent+='　VPS 分流 · '+Object.entries(line.policy).map(([k,v])=>services[k]+(v==='exit'?'经落地':'直出')).join('、')
+ if(Object.keys(line.policy).length)el.querySelector('small').textContent+='　VPS 分流 · '+Object.entries(line.policy).map(([k,v])=>services[k]+' → '+new Map(targets(line)).get(v)).join('、')
  for(const [op,title] of [['start','启动'],['stop','停止'],['edit','编辑'],['account','账号'],['labels','订阅名称'],['split','VPS 分流'],['dedicated','直出端口'],['egress','落地'],['rekey','更换代理密码'],['delete','删除']]){
  if(['split','dedicated'].includes(op)&&line.egress==='direct')continue
  const b=document.createElement('button');b.textContent=title
@@ -176,6 +194,33 @@ function render(){
  b.disabled=true
  try{await api(op,{name:line.name});tell('操作已执行，请核对服务状态');await refresh()}catch(e){tell(e.message)}finally{b.disabled=false}}
  el.querySelector('.push').append(b)
+ }
+ if(line.pool.length){
+ const stopped=()=>[line.tunnel,line.proxy].every(x=>['inactive','failed'].includes(x))
+ function action(parent,title,fn){
+ const b=document.createElement('button');b.textContent=title
+ b.onclick=()=>stopped()?fn():tell('请先停止线路并刷新状态')
+ parent.append(b)
+ }
+ const header=document.createElement('div');header.className='flex row'
+ header.textContent='落地节点 · '+line.pool.length+' / 16'
+ if(line.pool.length<16)action(header,'＋ 添加落地',()=>options(line,'pool'))
+ el.append(header)
+ for(const item of line.pool){
+ const row=document.createElement('div');row.className='flex row'
+ row.textContent=(item.tag==='exit'&&item.title!=='默认落地'?'默认 · ':'')+item.title+' · '+exits[item.kind]+(item.port?' · SS '+item.port:'')
+ action(row,'固定端口',()=>options(line,'pin',item))
+ if(item.tag!=='exit'){
+ action(row,'更换',()=>options(line,'pool',item))
+ action(row,'移除',async()=>{
+ const selected=Object.values(line.policy)
+ if(selected.includes(item.tag)||(line.pool.length===2&&selected.includes('best')))return tell('请先修改 VPS 分流，解除该落地或优选引用')
+ if(!confirm('移除 '+item.title+' 及其固定端口？'))return
+ try{await api('pool',{name:line.name,target:item.tag,kind:'direct'});await refresh()}catch(e){tell(e.message)}
+ })
+ }
+ el.append(row)
+ }
  }
  $('rows').append(el)
  }

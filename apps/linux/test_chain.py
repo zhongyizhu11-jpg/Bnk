@@ -16,6 +16,66 @@ LOCAL='127.0.0.1'
 
 
 class Loopback(unittest.TestCase):
+    def test_distinct_landing_addresses(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        tcp=socket.socket()
+        self.addCleanup(tcp.close)
+        tcp.bind((LOCAL,0))
+        tcp.listen()
+        tcp.settimeout(4)
+        target=tcp.getsockname()[1]
+        udp=socket.socket(type=socket.SOCK_DGRAM)
+        self.addCleanup(udp.close)
+        udp.bind((LOCAL,target))
+        udp.settimeout(4)
+        def port():
+            with socket.socket() as s:
+                s.bind((LOCAL,0))
+                return s.getsockname()[1]
+        entry=port()
+        node,cfg=gateway.pair(LOCAL,LOCAL,'lo',entry)
+        cfg['route']['rules']=[]
+        for tag,source in [('exit','127.0.0.2'),('exit-b','127.0.0.3')]:
+            key=secrets.token_urlsafe(32)
+            dest=port()
+            inbound=dict(type='shadowsocks',listen=LOCAL,listen_port=dest,method=node['cipher'],password=key)
+            self.start_core(dict(log={'disabled':True},inbounds=[inbound],
+                                 outbounds=[dict(type='direct',inet4_bind_address=source)]),dest)
+            cfg['outbounds'].append(dict(tag=tag,type='shadowsocks',server=LOCAL,server_port=dest,
+                                         method=node['cipher'],password=key,detour='via-iwan'))
+        cfg['route']['final']='exit'
+        panel.split(cfg,dict(youtube='exit-b',media='exit',udp='exit-b'))
+        self.start_core(cfg,entry)
+        client=port()
+        local=dict(type='direct',listen=LOCAL,listen_port=client,override_address=LOCAL,override_port=target)
+        upstream=dict(type='shadowsocks',server=LOCAL,server_port=entry,method=node['cipher'],password=node['password'])
+        self.start_core(dict(log={'disabled':True},inbounds=[local],outbounds=[upstream]),client)
+        # Ignore the empty readiness connection if forwarded.
+        for domain,expected in [('www.youtube.com','127.0.0.3'),('netflix.com','127.0.0.2'),
+                                ('example.org','127.0.0.2')]:
+            with socket.create_connection((LOCAL,client),timeout=4) as c:
+                data=f'GET / HTTP/1.1\r\nHost: {domain}\r\n\r\n'.encode()
+                c.sendall(data)
+                for _ in range(2):
+                    conn,peer=tcp.accept()
+                    with conn:
+                        conn.settimeout(4)
+                        payload=conn.recv(len(data),socket.MSG_WAITALL)
+                        if payload:
+                            self.assertEqual(payload,data)
+                            self.assertEqual(peer[0],expected)
+                            conn.sendall(b'ok')
+                            break
+                self.assertEqual(c.recv(2,socket.MSG_WAITALL),b'ok')
+        with socket.socket(type=socket.SOCK_DGRAM) as u:
+            u.settimeout(4)
+            u.sendto(b'probe',(LOCAL,client))
+            msg,peer=udp.recvfrom(64)
+            self.assertEqual(peer[0],'127.0.0.3')
+            udp.sendto(msg,peer)
+            self.assertEqual(u.recv(64),b'probe')
+
     def start_core(self,config,port):
         path=Path(self.tmp.name)/f'{port}.json'
         gateway.save(path,json.dumps(config))

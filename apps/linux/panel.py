@@ -86,11 +86,70 @@ def set_exit(cfg,out,nodes):
               '缺少专线出口')
     if out:
         g.require(not any(n['server']==out['server'] for n in nodes),'不能使用本机作为落地')
-    cfg['outbounds']=[base,out] if out else [base]
+    others=[x for x in cfg['outbounds'][1:] if x['tag']!='exit']
+    g.require(out or not others,'请先移除其他落地')
+    cfg['outbounds']=[base,out]+others if out else [base]
     cfg['route']['final']='exit' if out else 'via-iwan'
 
 
-CATEGORIES=dict(zip(('game','media','ai'),BUSINESS.values()))
+CATEGORIES={
+    'youtube':['youtube.com','youtu.be','ytimg.com','googlevideo.com'],
+    'netflix':['netflix.com','nflxvideo.net','nflximg.net','nflxso.net'],
+    'telegram':['telegram.org','telegram.me','t.me','telesco.pe'],
+    'github':['github.com','githubusercontent.com','githubassets.com'],
+    'game':BUSINESS['游戏加速'],'media':BUSINESS['流媒体'],'ai':BUSINESS['AI 服务']
+}
+
+
+def landings(cfg):
+    return {out['tag']:out for out in cfg['outbounds'] if out.get('detour')=='via-iwan'}
+
+
+def listener(cfg,tag):
+    return next((x for x in cfg['inbounds'] if x['tag']==tag),{})
+
+
+def fixed_port(cfg,tag,raw):
+    g.require(tag in landings(cfg),'落地不存在')
+    key='fixed-'+tag
+    old=listener(cfg,key)
+    cfg['inbounds']=[i for i in cfg['inbounds'] if i['tag']!=key]
+    rules=cfg['route']['rules']
+    rules[:]=[r for r in rules if r.get('inbound')!=key]
+    if raw!='':
+        port=g.number(raw,1024,65535)
+        cfg['inbounds'].append(dict(cfg['inbounds'][0],tag=key,listen_port=port,
+                                     password=old.get('password') or secrets.token_urlsafe(32)))
+        rules.append(dict(inbound=key,action='route',outbound=tag))
+
+
+def change_pool(cfg,data,nodes,profile):
+    pool=landings(cfg)
+    g.require('exit' in pool,'请先设置默认落地')
+    tag=data.get('target','')
+    if tag:
+        g.require(tag in pool and tag!='exit','无此附加落地')
+    labels=profile.setdefault('names',{})
+    if data['kind']=='direct':
+        g.require(tag and tag not in policy(cfg).values(),'请先解除业务引用')
+        fixed_port(cfg,tag,'')
+        cfg['outbounds'].remove(pool[tag])
+        labels.pop(tag,None)
+        return
+    title=data['title'].strip()
+    g.require(re.fullmatch(r'[一-鿿A-Za-z0-9 _.-]{1,32}',title)
+              and title not in [v for k,v in labels.items() if k!=tag],'落地名称无效或重复')
+    out=make_exit(data)
+    g.require(not any(n['server']==out['server'] for n in nodes),'不能使用本机作为落地')
+    if not tag:
+        g.require(len(pool)<16,'每条专线最多 16 个落地')
+        tag='exit-'+secrets.token_hex(6)
+        cfg['outbounds'].append(out)
+    else:
+        cfg['outbounds'][cfg['outbounds'].index(pool[tag])]=out
+    out['tag']=tag
+    labels[tag]=title
+
 
 
 def policy(cfg):
@@ -107,8 +166,17 @@ def policy(cfg):
 
 
 def split(cfg,choices):
+    pool=landings(cfg)
+    allowed={'via-iwan',*pool}
+    if len(pool)>1:
+        allowed.add('best')
     g.require(isinstance(choices,dict) and set(choices)<=set(CATEGORIES)|{'udp'}
-              and all(v in ('via-iwan','exit') for v in choices.values()),'无效分流选择')
+              and all(v in allowed for v in choices.values()),'无效分流选择')
+    cfg['outbounds']=[o for o in cfg['outbounds'] if o['tag']!='best']
+    if 'best' in choices.values():
+        cfg['outbounds'].append(dict(type='urltest',tag='best',outbounds=list(pool),
+                                     url='https://www.gstatic.com/generate_204',interval='3m',
+                                     tolerance=50,interrupt_exist_connections=False))
     rules=cfg['route']['rules']
     rules[:]=[r for r in rules if r.get('inbound')!='phone']
     if not choices:
@@ -125,7 +193,7 @@ def split(cfg,choices):
 
 def dedicated(cfg,port=None,password=None):
     """Attach a separately authenticated inbound after shared DNS and IP guards."""
-    cfg['inbounds']=cfg['inbounds'][:1]
+    cfg['inbounds']=[x for x in cfg['inbounds'] if x['tag']!='dedicated']
     rules=cfg['route']['rules']
     rules[:]=[r for r in rules if r.get('inbound')!='dedicated']
     if port:
@@ -196,11 +264,16 @@ class Store:
         data={k:fields[k] for k in ('port','server','mtu','encrypt','srlinks')}
         cfg=json.loads((self.root/(name+'.json')).read_text())
         data.update(self.profiles().get(name,{}))
-        data['extra_port']=cfg['inbounds'][1]['listen_port'] if len(cfg['inbounds'])>1 else ''
+        data['extra_port']=listener(cfg,'dedicated').get('listen_port','')
+        names=data.pop('names',{})
+        data['pool']=[dict(tag=k,kind=v['type'],title=(data.get('landing') or '默认落地')
+                          if k=='exit' else names.get(k,k),
+                          port=listener(cfg,'fixed-'+k).get('listen_port',''))
+                      for k,v in landings(cfg).items()]
         ips=g.tunnel_ips(name)
         data.update(policy=policy(cfg),name=name,public=node['server'],listen_port=node['port'],listen=cfg['inbounds'][0]['listen'],
                     ips=ips,ready=bool(ips),tunnel=status(name,'tunnel'),proxy=status(name,'proxy'),
-                    egress=cfg['outbounds'][-1]['type'],traffic=counters(name))
+                    egress=landings(cfg).get('exit',{'type':'direct'})['type'],traffic=counters(name))
         return data
 
     def act(self,op,data):
@@ -225,7 +298,7 @@ class Store:
             entry={k:data[k].strip() for k in ('label','landing')}
             for value in entry.values():
                 g.require(re.fullmatch(r'[一-鿿A-Za-z0-9 _.-]{0,32}',value),'名称无效')
-            profiles[name]=entry
+            profiles.setdefault(name,{}).update(entry)
             self.commit({'profiles.json':json.dumps(profiles)})
             return {}
         if op in ('start','stop'):
@@ -234,7 +307,7 @@ class Store:
             for kind in order:
                 g.require(service(name,kind,op).returncode==0,'服务操作失败，请检查 systemd 状态')
             return {}
-        g.require(op in ('create','edit','delete','rekey','account','egress','dedicated','split'),'未知操作')
+        g.require(op in ('create','edit','delete','rekey','account','egress','dedicated','split','pool','pin'),'未知操作')
         g.require((old is None)==(op=='create'),'线路不存在或重名')
         g.require(all(status(name,k) in ('inactive','failed') for k in ('proxy','tunnel')),
                   '请先停止线路并确认 systemd 状态')
@@ -247,6 +320,15 @@ class Store:
             nodes.remove(old)
             profiles.pop(name,None)
             changes={cf:None,jf:None,'profiles.json':json.dumps(profiles)}
+        elif op in ('pool','pin'):
+            cfg=self.config(name)
+            if op=='pool':
+                choices=policy(cfg)
+                change_pool(cfg,data,nodes,profiles.setdefault(name,{}))
+                split(cfg,choices)
+            else:
+                fixed_port(cfg,data['target'],data['pin_port'])
+            changes={jf:json.dumps(cfg,indent=2),'profiles.json':json.dumps(profiles)}
         elif op=='split':
             cfg=self.config(name)
             split(cfg,data['policy'])
@@ -255,8 +337,7 @@ class Store:
             cfg=self.config(name)
             raw=data['extra_port']
             port=None if raw=='' else g.number(raw,1024,65535)
-            previous=cfg['inbounds'][1:] or [{}]
-            dedicated(cfg,port,previous[0].get('password'))
+            dedicated(cfg,port,listener(cfg,'dedicated').get('password'))
             changes={jf:json.dumps(cfg,indent=2)}
         elif op=='account':
             fields=dict(s.split('=',1) for s in (self.root/cf).read_text().splitlines() if '=' in s)
@@ -265,6 +346,10 @@ class Store:
         elif op=='egress':
             cfg=json.loads((self.root/jf).read_text())
             out=make_exit(data)
+            if not out:
+                g.require(len(landings(cfg))<=1,'请先删除附加落地')
+                if landings(cfg):
+                    fixed_port(cfg,'exit','')
             set_exit(cfg,out,nodes)
             if not out:
                 split(cfg,{})
@@ -305,13 +390,16 @@ class Store:
                     continue
                 saved=json.loads((self.root/(item['name']+'.json')).read_text())
                 if saved['route']['final']=='exit':
-                    out=saved['outbounds'][-1]
-                    g.require(out['server']!=public,'本机地址与已有落地冲突')
+                    pool=landings(saved)
+                    g.require(all(out['server']!=public for out in pool.values()),'本机地址与已有落地冲突')
                     if item==node:
-                        set_exit(cfg,out,nodes)
+                        cfg['outbounds'].extend(pool.values())
+                        cfg['route']['final']='exit'
                         split(cfg,policy(saved))
                         for extra in saved['inbounds'][1:]:
-                            dedicated(cfg,extra['listen_port'],extra['password'])
+                            cfg['inbounds'].append(dict(extra,listen=listen))
+                            target='via-iwan' if extra['tag']=='dedicated' else extra['tag'].removeprefix('fixed-')
+                            cfg['route']['rules'].append(dict(inbound=extra['tag'],action='route',outbound=target))
             changes={cf:g.line(params),jf:json.dumps(cfg,indent=2)}
         if op=='egress':
             changes['profiles.json']=json.dumps(profiles)
