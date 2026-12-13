@@ -24,6 +24,7 @@ public final class NewProfileViewModel: BaseViewModel {
     public var exitPort = ""
     public var exitSecret = ""
     public var directLAN = false
+    public var chainRules = ""
     public var dot = false
     public var fileImport = false
     public var fileURL: URL?
@@ -223,10 +224,13 @@ extension NewProfileViewModel {
         """#
         var config = try JSONSerialization.jsonObject(with: Data(template.utf8)) as! [String: Any]
         config["outbounds"] = [first, last, ["type":"direct","tag":"local"]]
-        if directLAN {
+        if directLAN || !chainRules.isEmpty {
             var route = config["route"] as! [String: Any]
             var rules = route["rules"] as! [[String: Any]]
-            rules.append(["ip_is_private":true,"action":"route","outbound":"local"])
+            rules.append(contentsOf: try ChainRules.parse(chainRules))
+            if directLAN {
+                rules.append(["ip_is_private":true,"action":"route","outbound":"local"])
+            }
             route["rules"] = rules
             config["route"] = route
         }

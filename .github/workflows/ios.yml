@@ -47,8 +47,12 @@ jobs:
           path: ~/Library/Caches/org.swift.swiftpm
           key: spm-perception-2011-v1
       - run: git config --global http.version HTTP/1.1
+      - name: Test Swift route translation
+        run: |
+          swiftc ApplicationLibrary/Views/Profile/ChainRules.swift tests/rules/main.swift -o "$RUNNER_TEMP/rules"
+          "$RUNNER_TEMP/rules"
       - run: bash build-ios.sh --check
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: iWAN-unsigned-needs-Apple-signing
           path: build/iWAN-unsigned.ipa

@@ -7,7 +7,9 @@ public extension Profile {
         if type != .remote {
             return
         }
+        guard let profileID = id else { throw CancellationError() }
         let url = remoteURL
+        let oldContent = try await readAsync()
         let remoteContent = try await HTTPClient.getStringAsync(url)
         try await BlockingIO.run {
             var error: NSError?
@@ -16,18 +18,23 @@ public extension Profile {
                 throw error
             }
         }
-        await MainActor.run {
-            lastUpdated = Date()
-        }
-        try await ProfileManager.update(self)
-        do {
-            let oldContent = try await readAsync()
-            if oldContent == remoteContent {
-                return
+        try Task.checkCancellation()
+        guard let current = try await ProfileManager.get(profileID), current.remoteURL == url, current.type == .remote, current.path == path, try await readAsync() == oldContent else { throw CancellationError() }
+        if oldContent != remoteContent {
+            try await writeAsync(remoteContent)
+            do {
+                try await onProfileUpdated()
+            } catch {
+                if try await readAsync() == remoteContent {
+                    try await writeAsync(oldContent)
+                    try await onProfileUpdated()
+                }
+                throw error
             }
-        } catch {}
-        try await writeAsync(remoteContent)
-        try await onProfileUpdated()
+        }
+        let updated = Date()
+        try await ProfileManager.updateLastUpdated(profileID, updated)
+        await MainActor.run { lastUpdated = updated }
     }
 
     nonisolated func onProfileUpdated() async throws {
