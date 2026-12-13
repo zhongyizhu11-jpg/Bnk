@@ -15,6 +15,137 @@ from test_gateway import SAMPLE, ALT
 
 
 class Panel(unittest.TestCase):
+    def test_rule_refresh(self):
+        if "with_clash_api" not in subprocess.check_output([self.s.binary,"version"],text=True):
+            self.skipTest("requires sing-box with_clash_api")
+        act=self.s.act
+        act('create',self.sample)
+        u=dict(uid='gamer',port=32900,control=33900,paths=['iwan0'],final='iwan0',rules='DST-PORT,443,iwan0')
+        act('user-save',u)
+        data=dict(uid=u['uid'],epoch=act('user-generation',u)['epoch'],text='NETWORK,udp,REJECT')
+        self.assertEqual(self.call('/api/user-sync',data)[0],404)
+        self.assertEqual(act('user-sync',data)['added'],1)
+        self.assertEqual(act('user-sync',data)['added'],0)
+        self.assertEqual(act('state',{})['users'][0]['remote_count'],1)
+        before=self.s.users()
+        self.assertEqual(before['gamer']['config']['route']['rules'][-1]['action'],'reject')
+        for bad in [dict(epoch='old'),dict(text='NETWORK,tcp,iwan2'),dict(text='# empty')]:
+            with self.assertRaises(ValueError):
+                act('user-sync',dict(data,**bad))
+        with patch('panel.status',return_value='active'),patch('panel.service') as svc:
+            svc.return_value.returncode=1
+            with self.assertRaises(ValueError):
+                act('user-sync',dict(data,text='NETWORK,tcp,REJECT'))
+            self.assertEqual(svc.call_count,2)
+        self.assertEqual(self.s.users(),before)
+        act('user-sync',dict(data,text=''))
+        self.assertEqual(act('state',{})['users'][0]['remote_count'],0)
+
+    def test_usage(self):
+        import relay
+        import calendar
+        now=calendar.timegm((2026,3,2,0,1,0))
+        first=dict(time=now-2*86400,used=100)
+        relay.track_usage({},first)
+        second=dict(time=now-86400,used=140)
+        relay.track_usage(first,second)
+        third=dict(time=now,used=165)
+        relay.track_usage(second,third)
+        with patch('time.time',return_value=now):
+            self.assertEqual(relay.totals(third),dict(today=25,week=165,month=65))
+
+    def test_follow_and_dns(self):
+        act=self.s.act
+        act('create',self.sample)
+        other=dict(ALT,public=self.sample['public'],listen='127.0.0.1')
+        act('create',other)
+        base=dict(name='iwan0',kind='trojan',host='8.8.8.8',exit_port=443,sni='example.org',secret='private')
+        act('egress',base)
+        act('labels',dict(name='iwan1',label='直出线路'))
+        act('follow',dict(name='iwan1',source='iwan0'))
+        act('labels',dict(name='iwan1',label='共享线路'))
+        self.assertEqual(act('state',{})['lines'][1]['label'],'共享线路')
+        for op,payload in [('follow',dict(name='iwan0',source='iwan1')),('egress',dict(base,name='iwan1')),
+                           ('delete',base),('egress',dict(base,kind='direct'))]:
+            with self.assertRaises(ValueError):
+                act(op,payload)
+        for kind,port in [('tls',853),('quic',853),('https',443)]:
+            spec=dict(type=kind,port=port,server='1.1.1.1',sni='example.org',cache=False)
+            act('dns',dict(name='iwan1',resolver=spec))
+            dns=self.s.config('iwan1')['dns']
+            self.assertEqual(dns['servers'][0]['bind_interface'],'iwan1')
+            self.assertTrue(dns['disable_cache'])
+        for bad in [dict(type='udp'),dict(server='127.0.0.1'),dict(sni=''),dict(path='/?secret=1')]:
+            with self.assertRaises(ValueError):
+                act('dns',dict(name='iwan1',resolver=dict(spec,**bad)))
+        act('pool',dict(base,host='8.8.4.4',title='共享节点'))
+        tag=act('state',{})['lines'][1]['pool'][1]['tag']
+        act('split',dict(name='iwan1',policy=dict(game=tag)))
+        act('pin',dict(name='iwan1',target=tag,pin_port=33500))
+        before=self.s.config('iwan0')
+        with self.assertRaises(ValueError):
+            act('pool',dict(base,kind='direct',target=tag))
+        self.assertEqual(before,self.s.config('iwan0'))
+        act('pool',dict(base,host='1.0.0.1',title='新节点',target=tag))
+        act('edit',dict(other,mtu=1360))
+        member=self.s.config('iwan1')
+        self.assertEqual(member['dns'],dns)
+        self.assertEqual(member['outbounds'][0]['bind_interface'],'iwan1')
+        self.assertEqual(panel.landings(member)[tag]['server'],'1.0.0.1')
+        self.assertEqual(panel.policy(member),dict(game=tag))
+        self.assertEqual(member['inbounds'][1]['listen_port'],33500)
+        with patch('panel.status',return_value='active'),patch('panel.service') as svc:
+            svc.return_value.returncode=1
+            with self.assertRaises(ValueError):
+                act('sync',dict(name='iwan0',text='trojan://hidden@8.8.8.8:8443?sni=example.org#first'))
+            self.assertEqual(member,self.s.config('iwan1'))
+            self.assertEqual(len(panel.landings(self.s.config('iwan0'))),2)
+        act('follow',dict(name='iwan1',source=''))
+        act('pool',dict(base,kind='direct',target=tag))
+        self.assertEqual(member,self.s.config('iwan1'))
+
+    def test_transports(self):
+        act=self.s.act
+        act('create',self.sample)
+        uid='782fbf2c-cc5c-4b16-a280-b8f152559855'
+        vm=dict(id=uid,add='8.8.8.8',port=443,tls='tls',net='ws',host='example.org',path='/path',ps='vm')
+        ss=base64.urlsafe_b64encode(b'2022-blake3-aes-128-gcm:'+base64.b64encode(b'a'*16)).decode()
+        lines=['vmess://'+base64.b64encode(json.dumps(vm).encode()).decode(),
+               'trojan://pw@8.8.8.8:443?sni=example.org&type=grpc&serviceName=rpc',
+               'vless://'+uid+'@8.8.8.8:443?sni=example.org&security=tls&flow=xtls-rprx-vision',
+               'anytls://pw@8.8.8.8:443?sni=example.org',
+               'ss://'+ss+'@8.8.8.8:443']
+        def add(text):
+            return act('import',dict(name='iwan0',text=text))
+        self.assertEqual(add('\n'.join(lines))['added'],5)
+        outs=self.s.config('iwan0')['outbounds']
+        self.assertEqual(outs[1]['transport']['headers']['Host'],'example.org')
+        self.assertEqual(outs[2]['transport']['service_name'],'rpc')
+        self.assertEqual(outs[3]['flow'],'xtls-rprx-vision')
+        self.assertEqual(outs[4]['type'],'anytls')
+        self.assertEqual(outs[5]['method'],'2022-blake3-aes-128-gcm')
+        self.assertEqual(add('proxies:\n - {type: vless, name: ws, server: 8.8.4.4, port: 443, uuid: '+uid+', tls: true, servername: example.org, network: ws, ws-opts: {path: /ws}}')['added'],1)
+        for bad in ['&type=ws','&insecure=1','&security=reality']:
+            with self.assertRaises(ValueError):
+                add(lines[2]+bad)
+
+    def test_more_rules(self):
+        import relay
+        text=('AND,NETWORK=udp;DST-PORT=443,iwan1\nOR,DOMAIN-SUFFIX,example.org,iwan1')
+        with self.assertRaises(ValueError):
+            relay.route_list(text,{'iwan1'})
+        rules='\n'.join(['DOMAIN-REGEX,^x[0-9]{2,3},iwan0','DOMAIN-KEYWORD,example,iwan0',
+           'AND,NETWORK=udp;DST-PORT=443,iwan0','NOT,SRC-PORT=3456,REJECT-DROP',
+           'OR,PROTOCOL=tls;PROTOCOL=quic,iwan0','IP-CIDR6,2001:db8::/32,iwan0',
+           'SRC-IP-CIDR,192.0.2.0/24,iwan0','SRC-PORT-RANGE,5000-5010,iwan0'])
+        custom=relay.route_list(rules,{'iwan0'})
+        self.assertTrue(relay.needs_sniff(custom[4]))
+        self.assertEqual(custom[0]['domain_regex'],'^x[0-9]{2,3}')
+        cfg=dict(inbounds=[],outbounds=[dict(type='direct',tag='iwan0')],route=dict(rules=custom,final='iwan0'))
+        test=self.root/'rules.json'
+        test.write_text(json.dumps(cfg))
+        panel.g.check_config(self.s.binary,test)
+
     def test_vendor_preset(self):
         import login
         from unittest.mock import Mock
@@ -289,7 +420,8 @@ class Panel(unittest.TestCase):
         self.assertEqual(groups['链式代理'],[main['name']])
         self.assertIn(parallel['name'],groups['专线直出'])
         for k in ('延迟优选','故障转移','负载均衡'):
-            self.assertEqual(groups[k],[main['name'],other['name']])
+            self.assertNotIn(k,groups)
+        self.assertNotIn('generate_204',doc)
         self.assertEqual(groups['游戏加速'][0],main['name'])
         self.assertEqual(groups['国内网络'][0],'DIRECT')
         self.assertEqual(data['rules'][-1],'MATCH,出口')

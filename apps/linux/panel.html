@@ -1,64 +1,261 @@
 <!DOCTYPE html>
-<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>iWAN · 网关管理</title>
 <style>
-fieldset{border:0;min-width:0;padding:0;margin:12px 0}*{box-sizing:border-box}body{margin:0;background:#f2f5f9;color:#192b43;font:15px/1.6 system-ui,-apple-system,sans-serif}header{background:#102439;color:white}header>div,main{width:min(1120px,93%);margin:auto}header>div,.flex,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header>div{height:76px}.logo{font-size:23px;letter-spacing:-1px}.logo:before{display:inline-block;content:'';vertical-align:-2px;width:19px;height:19px;border:4px solid #4cd8c1;transform:rotate(45deg);border-radius:7px;margin-right:13px}header small{color:#afc2d3}main{padding:30px 0}.push{margin-left:auto}nav{border-bottom:1px solid #d6e0eb;margin-bottom:24px}button,input,select{font:inherit;border:1px solid #d1dbe6;border-radius:8px;padding:9px 14px;background:white;color:inherit;max-width:100%}button{cursor:pointer;font-weight:550}button:hover{filter:brightness(.95)}button:disabled{opacity:.5;cursor:default}button.primary{background:#076b62;color:white;border-color:#076b62}button.red{color:#ac3938}nav button,header button{border:0;background:none}nav button{border-bottom:3px solid transparent;border-radius:0;padding:12px}nav .active{color:#08685d;border-color:#08796f}h1,h2,h3,p{margin:0 0 10px}h1{font-size:25px}h2{font-size:19px}small,.muted{color:#60738a;font-size:13px}.card,dialog{background:white;border:1px solid #e0e7ef;border-radius:15px;padding:22px;box-shadow:0 3px 12px #293e5505}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:18px 0 24px}.stats strong{font-size:26px;display:block;font-variant-numeric:tabular-nums}.stats .card:nth-child(2){background:#e1f5f0;color:#09675c}.badge{display:inline-block;font-size:12px;padding:4px 10px;border-radius:12px;background:#eef1f5;color:#56677a}.ok{background:#d8f5e9;color:#06685c}.row{margin:12px 0}.row h3{margin:0}.row button{font-size:13px;padding:6px 10px}.row p{overflow-wrap:anywhere;margin-top:12px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:14px 0}label{font-size:13px;color:#425773;display:block;min-width:0}textarea{display:block;width:100%;border:1px solid #ced9df;border-radius:8px;padding:12px;font:14px monospace;margin:6px 0}input,select{display:block;width:100%;font-size:15px;color:#192b43;margin-top:5px}dialog{width:min(580px,95vw);max-height:94dvh;color:inherit}dialog::backdrop{background:#0f243e80}.empty{padding:54px 22px;text-align:center}.notice{background:#fff3dc;border-radius:8px;padding:11px 15px;color:#794d0a;margin:12px 0;font-size:14px}#login{max-width:440px;margin:11vh auto}#login button{width:100%;margin-top:18px}#toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:#162f47;color:white;border-radius:12px;padding:12px 20px;width:max-content;max-width:92vw;z-index:2}[hidden]{display:none!important}@media(max-width:620px){header small{display:none}.card{padding:15px}.stats{gap:7px}.stats .card{padding:12px}.stats strong{font-size:20px}.grid{grid-template-columns:1fr}h1{font-size:21px}.flex{gap:8px}.row .push{margin-left:0;width:100%}main{padding-top:14px}}
+:root{--fg:#1b243c;--dim:#65728a;--line:#e1e6ef;--violet:#5548c9;--soft:#f0efff;--bg:#f4f6fb;--ink:#161d35}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;margin:0;font-variant-numeric:tabular-nums}
+[hidden],.symbols{display:none!important}
+button,input,select,textarea{font:inherit;color:inherit;border:1px solid #d8deea;border-radius:9px;background:white;max-width:100%;padding:9px 13px;min-height:40px}
+button{cursor:pointer;font-weight:550;display:inline-flex;align-items:center;justify-content:center;gap:7px;line-height:1.35;transition:background .15s}
+button:hover{background:var(--bg);border-color:#bac3d8}
+button:disabled{opacity:.5;cursor:default}
+button:focus-visible,summary:focus-visible,input:focus,select:focus,textarea:focus{outline:3px solid #7667ea38;border-color:#8d85e4}
+.primary{background:var(--violet);border-color:var(--violet);color:white}
+.primary:hover{background:#4439ae}
+.red{color:#ae3345;border-color:#f5d9e0}
+.red:hover{background:#fff1f4}
+svg.icon{width:18px;height:18px;flex:none;vertical-align:middle;display:inline-block}
+h1,h2,h3,p{margin:0;overflow-wrap:anywhere}
+h1{font-size:27px;letter-spacing:-.7px}
+h2{font-size:17px}h3{font-size:15px}
+p{margin:9px 0 14px}
+small,.muted,.tip{color:var(--dim);font-size:13px}
+.flex,.heading,.topline,.toolbar,.logo,.local,.tip,.actions,.pair,.item{display:flex;align-items:center;gap:10px}
+.flex,.actions{flex-wrap:wrap}
+.push,.heading h1,.toolbar h2,.item>.grow{margin-right:auto}
+button.push{margin-left:auto;margin-right:0}
+.logo{color:white;font-weight:750;font-size:24px;letter-spacing:-.8px}
+.logo svg{width:35px;height:35px}
+.logo span{font-weight:450;letter-spacing:1px;font-size:13px;color:#c5cbdd}
+#welcome{display:grid;grid-template-columns:42fr 58fr;width:min(810px,92vw);margin:15vh auto 30px;border-radius:24px;box-shadow:0 22px 68px #24316519;overflow:hidden;background:white}
+.intro,aside{background:radial-gradient(ellipse at 20% 100%,#31346a 0,transparent 55%),var(--ink);color:white;position:relative;overflow:hidden}
+.intro{padding:36px}
+.intro h1{margin-top:42px}
+.intro>span{color:#b3bad6;letter-spacing:2px;font-size:12px;text-transform:uppercase}
+.art{width:100%;position:absolute;left:0;bottom:0;pointer-events:none}
+#login{padding:46px}
+#login h2{font-size:24px}
+#login label{margin:22px 0}
+#login label small{font-size:12px;margin-left:6px;font-weight:400}
+#login button{width:100%;margin-top:4px;min-height:46px}
+#loginError{color:#a1253c;margin-bottom:0}
+aside{width:218px;position:fixed;top:0;bottom:0;left:0;padding:29px 16px 20px;display:flex;flex-direction:column;z-index:5}
+aside .logo{margin:0 6px;white-space:nowrap;gap:7px}
+.navLabel{margin:48px 17px 12px;font-size:12px;letter-spacing:2px;color:#9ba6c4}
+nav{display:grid;gap:7px}
+nav button,#logout{color:#c8cee3;justify-content:flex-start;padding:14px 17px;gap:13px;background:none;border:0;font-weight:500}
+nav .active{color:white;background:#5049b5;font-weight:650}
+nav button:hover,#logout:hover{background:#383e65}
+aside .art{bottom:140px;opacity:.6;transform:scale(1.5)}
+.foot{margin-top:auto;border-top:1px solid #ffffff21;display:grid;padding-top:14px}
+.foot small{padding:4px 17px;color:#abb5d2;font-size:12px}
+.canvas{margin-left:218px;padding:0 clamp(20px,4.4vw,80px) 60px}
+.canvas>section,.topline{max-width:1160px;margin:auto}
+.topline{padding:23px 0;color:var(--dim);font-size:12px;justify-content:space-between}
+.topline .icon,.tip .icon{width:15px;height:15px}
+.local,.tip{gap:7px}
+.heading{margin:9px 0 23px}
+.heading button:not(.primary){padding:10px}
+.card,dialog{background:white;border-radius:15px;border:1px solid var(--line);box-shadow:0 3px 9px #20325d04;padding:23px;min-width:0}
+.stats,.grid,.columns,.data{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.stats{margin-bottom:32px}
+.stats .card{display:grid;grid-template-columns:auto 1fr;gap:0 16px;align-items:center;padding:20px 22px}
+.stats i,.tile{background:var(--soft);color:#6052cb;border-radius:13px;display:grid;place-items:center;width:48px;height:48px;grid-row:span 2;flex:none}
+.stats .icon{width:24px;height:24px}
+.stats .card:nth-child(2) i{color:#088579;background:#dff6ef}
+.stats .card:nth-child(3) i{color:#2e6dc1;background:#e8f1ff}
+.stats strong{font-size:28px;line-height:1.25;letter-spacing:-.6px}
+.toolbar{margin:0 0 14px}
+.toolbar select{width:auto;max-width:40%;margin:0}
+.search{position:relative}
+.search svg{position:absolute;left:11px;top:11px;color:#75819b}
+.search input{padding-left:37px;width:240px;margin:0}
+#rows,#people,.stack{display:grid;gap:14px}
+#people,#rows{grid-template-columns:minmax(0,1fr)}
+.record{padding:0;overflow:hidden}
+.summary{cursor:pointer;display:flex;align-items:center;gap:15px;padding:19px 22px}
+.summary .tile{width:40px;height:40px;background:#f1f3fb;color:#545fa4}
+.summary .tile .icon{width:21px;height:21px}
+.ident{flex:1;min-width:0}
+.ident h3{font-size:16px}
+.ident small{display:block;margin-top:3px;overflow-wrap:anywhere;font-size:12px}
+.badge{font-size:12px;font-weight:500;background:#edf0f5;color:#56647c;border-radius:7px;padding:3px 9px;display:inline-flex;align-items:center;gap:6px}
+.badge:before{content:'';width:6px;height:6px;background:currentColor;border-radius:50%}
+.ok{background:#def7ee;color:#09705c}
+.bad{background:#ffeaef;color:#aa304b}
+.summary .stat{min-width:105px;max-width:23%;overflow-wrap:anywhere}
+.stat small,.data small{display:block;margin-bottom:3px;font-size:12px}
+.stat b,.data b{font-weight:550}
+.summary button{min-height:38px}
+.summary .start{color:var(--violet);border-color:#dedaf8;background:#f6f5ff}
+.expand{border:0;color:#556686;padding:8px}
+.expand[aria-expanded=true] svg{transform:rotate(180deg)}
+.detail{border-top:1px solid var(--line);padding:0 22px 22px}
+.switcher{border-bottom:1px solid var(--line);display:flex;gap:24px;margin-bottom:16px}
+.switcher button{border:0;border-bottom:2px solid transparent;border-radius:0;color:var(--dim);background:none;padding:12px 0}
+.switcher .chosen{color:var(--violet);border-color:var(--violet)}
+.data{gap:17px 25px;margin:18px 0}.data:last-child{margin-bottom:0}
+.data>div,.notice,.item b{overflow-wrap:anywhere}.item>b{max-width:55%;text-align:right}.item>.grow{min-width:0}
+.item{padding:12px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.item:last-child{border-bottom:none}
+.item .grow{overflow-wrap:anywhere;min-width:140px;flex:1}
+.item small{display:block}
+.actions{margin-top:15px}
+.item button,.actions button{min-height:36px;font-size:13px}
+.actions.danger{border-top:1px dashed #e5dce3;padding-top:16px}
+.empty{text-align:center;padding:50px 12px}
+.empty svg{display:block;margin:0 auto 15px;color:var(--violet);width:36px;height:36px}
+.tip{margin-top:18px;font-size:12px}
+.columns{grid-template-columns:1.6fr 1fr;align-items:start}
+.columns h2 svg{margin-right:10px;color:var(--violet)}
+.columns p{color:var(--dim)}
+.columns .hint{margin:0 0 20px;font-size:13px}
+.columns label{margin:20px 0 12px}
+hr{border:0;border-top:1px solid var(--line);margin:27px 0}
+fieldset{min-width:0;border:0;padding:0;margin:15px 0}
+.grid{grid-template-columns:repeat(2,minmax(0,1fr));margin:16px 0}
+label{display:block;min-width:0;font-weight:500;font-size:13px;color:#414e67}
+input,select,textarea{width:100%;display:block;font-size:14px;font-weight:400;color:var(--fg);margin:6px 0 0;min-width:0}
+textarea{font-family:monospace;resize:vertical}
+input[type=checkbox]{width:17px;height:17px;min-height:0;accent-color:var(--violet);margin:0}
+#choices label{display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:8px;background:var(--bg)}
+dialog{color:inherit;width:min(620px,94vw);max-height:90dvh;overscroll-behavior:contain;border:0;padding:0;box-shadow:0 22px 55px #10193630}
+dialog::backdrop{background:#12193273;backdrop-filter:blur(3px)}
+body:has(dialog[open]){overflow:hidden}
+dialog form,#distribution{padding:0 25px 23px}
+#distribution{padding-top:22px}
+#distribution label{margin-top:14px}
+dialog form>.flex:first-child{background:white;position:sticky;top:0;z-index:1;padding:18px 0 14px;margin-bottom:14px;border-bottom:1px solid var(--line)}
+dialog h2{font-size:18px}
+dialog form>button.primary{position:sticky;bottom:0;width:100%;min-height:45px;box-shadow:0 8px 0 9px white,0 -6px 12px #fff;margin-top:9px}
+dialog p,dialog small{font-size:13px;color:var(--dim)}
+dialog label,dialog input,dialog select,dialog textarea{scroll-margin:86px}dialog form{padding-bottom:28px}dialog form>button.primary{bottom:10px}dialog input[type=datetime-local]{appearance:none}
+dialog .sub{grid-column:1/-1;font-size:14px;color:var(--violet);margin-top:6px}
+.notice{background:#fff3db;color:#8a5213;padding:12px;border-radius:8px;margin:12px 0}
+#toast{position:fixed;bottom:28px;left:50%;transform:translateX(-50%);background:var(--ink);color:white;padding:12px 17px;border-radius:12px;max-width:90vw;width:max-content;z-index:10}
+@media(max-height:640px){aside .art{display:none}}
+@media(max-width:1090px){.summary .stat.optional{display:none}.stats .card{padding:16px;gap:0 10px}.stats i{width:40px;height:40px}.canvas{padding-left:24px;padding-right:24px}}
+@media(max-width:900px){
+aside{position:sticky;width:100%;top:0;flex-direction:row;align-items:center;padding:12px 18px;overflow:visible;background:var(--ink)}
+.foot{margin:0 0 0 auto;border:0;padding:0}.foot small,.navLabel,aside .art{display:none}
+#logout{padding:6px;min-height:36px;gap:6px;font-size:13px}
+aside .logo{font-size:21px;margin:0;gap:7px}
+.logo svg{width:30px;height:30px}
+nav{position:fixed;bottom:0;left:0;right:0;grid-template-columns:repeat(3,1fr);background:white;border-top:1px solid var(--line);padding:4px 3px calc(4px + env(safe-area-inset-bottom));box-shadow:0 -5px 22px #26395e08}
+nav button,nav button:hover,nav .active{display:flex;flex-direction:column;color:var(--dim);padding:7px 0;gap:4px;font-size:12px;background:white}
+nav .active{color:var(--violet);background:#f4f3ff}
+nav button svg.icon{width:21px;height:21px}
+.canvas{margin-left:0;padding-bottom:calc(100px + env(safe-area-inset-bottom))}
+.topline{padding:13px 0}.heading{margin:2px 0 17px}#toast{bottom:94px}.columns{grid-template-columns:1fr}
+}
+@media(max-width:650px){
+#welcome{display:block;margin:7vh auto}#login{padding:24px}.intro{padding:23px}
+.intro .art{width:52%;left:55%;top:4px}.intro h1{margin-top:18px;font-size:20px}
+.canvas{padding-left:15px;padding-right:15px}
+h1{font-size:22px}.heading{gap:7px}.heading button{font-size:13px;padding:9px}
+.stats{gap:8px;margin-bottom:23px}.stats .card{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:12px;border-radius:12px}
+.stats i{width:32px;height:32px;border-radius:10px}.stats .icon{width:18px;height:18px}
+.stats strong{font-size:23px}.stats small{font-size:12px}
+.toolbar h2{display:none}.toolbar{gap:8px}.search{flex:1}.search input{width:100%}
+input,select,textarea{font-size:16px}.toolbar select{padding:8px;font-size:14px}
+.summary{padding:15px;gap:8px;flex-wrap:wrap}
+.summary .tile,.summary .stat{display:none}
+.summary .ident{flex-basis:calc(100% - 126px)}
+.summary button{padding:9px;min-height:44px;min-width:44px}
+.ident .flex{gap:7px}.ident h3{font-size:15px}
+.detail{padding:0 15px 15px}
+.switcher{gap:0;justify-content:space-between}.switcher button{font-size:13px;padding:12px 3px}
+.data{grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}
+.data b{font-size:13px}
+.grid{grid-template-columns:1fr;gap:12px}
+dialog{width:100%;margin:auto 0 0;max-width:none;max-height:93dvh;border-radius:20px 20px 0 0}
+dialog form,#distribution{padding:0 18px calc(19px + env(safe-area-inset-bottom))}
+#distribution{padding-top:20px}
+.item button,.actions button{min-height:42px;padding:9px 11px}
+.columns .card{padding:18px}.tip{align-items:flex-start}
+}
+
 </style>
-<header><div><b class="logo">iWAN</b><span>网关管理</span><small>Linux</small><button class="push" id="logout" hidden>退出管理</button></div></header>
+<body>
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
+<symbol id="mark" viewBox="0 0 40 40"><g fill="none" stroke-width="5" stroke-linecap="round"><path stroke="#a7a0ff" d="M5 24 16 9Q20 4 24 9L35 24"/><path stroke="#59e2d2" d="M5 16 16 31Q20 36 24 31L35 16"/></g></symbol>
+<symbol id="orbit" viewBox="0 0 360 230"><g fill="none" stroke="#b5baff" stroke-opacity=".33" stroke-width="1.2" transform="translate(177 120) rotate(-24)">
+<ellipse rx="140" ry="50"/><ellipse rx="140" ry="65" transform="rotate(17)"/><ellipse rx="140" ry="80" transform="rotate(32)"/><ellipse rx="140" ry="95" transform="rotate(49)"/><circle r="104"/><circle r="72"/><circle r="36"/><g fill="#70e4d6" stroke="none"><circle r="5" cx="-140"/><circle cx="140" r="4"/><circle cy="-72" r="4"/><circle r="8"/></g></g></symbol>
+</defs></svg>
 <main>
-<form id="login" class="card"><h1>登录网关</h1><p class="muted">通过 SSH 隧道访问。管理密钥只在当前页面使用。</p><label>管理密钥<input id="key" type="password" autocomplete="off" required></label><label>动态码（启用二次验证后填写）<input id="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label><button class="primary">登录</button></form>
+<div id="welcome">
+<div class="intro"><div class="logo"><svg><use href="#mark"/></svg>iWAN</div><h1>专线网关</h1><span>Linux Gateway</span><svg class="art" viewBox="0 0 360 230"><use href="#orbit"/></svg></div>
+<form id="login"><h2>登录网关</h2><p class="muted">请通过 SSH 隧道访问管理面板</p><label>管理密钥<input id="key" type="password" placeholder="输入管理密钥" autocomplete="off" required></label><label>动态码 <small>仅在启用二次验证时填写</small><input id="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 位验证码"></label><button class="primary">登录</button><p id="loginError" role="alert"></p></form></div>
 <div id="app" hidden>
-<nav><button class="active" id="routesTab">线路管理</button><button id="userTab">用户与调度</button><button id="exportTab">客户端与订阅</button><small class="push" id="stamp"></small></nav>
-<section id="routes"><div class="flex"><h1>专线与代理</h1><button id="refresh" class="push">刷新</button><button id="add" class="primary">＋ 新增线路</button></div>
-<div class="stats"><div class="card"><small>已配置</small><strong id="total">—</strong></div><div class="card"><small>接口就绪</small><strong id="ready">—</strong></div><div class="card"><small>代理进程</small><strong id="active">—</strong></div></div>
-<p class="muted">接口状态和流量来自 Linux 网卡。接口就绪不代表公网出口或 UDP 已验证。</p>
-<div id="rows"></div></section>
+<aside>
+<div class="logo"><svg><use href="#mark"/></svg>iWAN <span>网关管理</span></div>
+<div class="navLabel">控制台</div>
+<nav><button class="active" id="routesTab" data-icon="route">线路管理</button><button id="userTab" data-icon="users">用户与调度</button><button id="exportTab" data-icon="feed">客户端与订阅</button></nav>
+<svg class="art" viewBox="0 0 360 230"><use href="#orbit"/></svg>
+<div class="foot"><small>Linux Gateway · Beta 4</small><button id="logout" data-icon="logout" hidden>退出管理</button></div>
+</aside>
+<div class="canvas">
+<div class="topline"><span class="local" data-icon="lock">本机管理</span><span id="stamp"></span></div>
+<section id="routes">
+<div class="heading"><h1>线路管理</h1><button id="refresh" data-icon="refresh" aria-label="刷新" title="刷新"></button><button id="add" data-icon="plus" class="primary">新增线路</button></div>
+<div class="stats"><div class="card"><i data-icon="server"></i><small>全部线路</small><strong id="total">—</strong></div><div class="card"><i data-icon="pulse"></i><small>接口就绪</small><strong id="ready">—</strong></div><div class="card"><i data-icon="link"></i><small>代理运行</small><strong id="active">—</strong></div></div>
+<div class="toolbar"><h2>专线列表</h2><label class="search" data-icon="search"><input id="lineSearch" type="search" aria-label="搜索线路" placeholder="线路名、接口或 IP"></label><select id="lineFilter" aria-label="筛选状态"><option value="all">全部状态</option><option value="ready">接口就绪</option><option value="idle">未就绪</option><option value="failed">服务异常</option></select></div>
+<div id="rows"></div>
+<p class="muted tip" data-icon="info">状态来自 Linux 网卡及服务，不代表公网或 UDP 已验证。</p></section>
 <section id="customers" hidden>
-<div class="flex"><h1>用户与跨线调度</h1><button class="push" id="recheck">刷新</button><button class="primary" id="newUser">新增用户</button></div>
-<p class="muted">每个用户使用独立 SS 入口、密钥和策略。多条授权线路会触发经线路访问 www.gstatic.com 的 URL 测试。质量优选每约 60 秒主动测试授权线路（含单线）。流量约每 2 秒采样，额度存在误差。</p>
-<div class="stats"><div class="card"><small>1 分钟负载</small><strong id="load"></strong></div><div class="card"><small>内存已用</small><strong id="mem"></strong></div><div class="card"><small>在线入口</small><strong id="live"></strong></div></div>
-<div id="people"></div></section>
+<div class="heading"><h1>用户与调度</h1><button id="recheck" data-icon="refresh" aria-label="刷新" title="刷新"></button><button class="primary" data-icon="plus" id="newUser">新增用户</button></div>
+<div class="stats"><div class="card"><i data-icon="pulse"></i><small>1 分钟负载</small><strong id="load"></strong></div><div class="card"><i data-icon="chip"></i><small>内存已用</small><strong id="mem"></strong></div><div class="card"><i data-icon="users"></i><small>在线入口</small><strong id="live"></strong></div></div>
+<div class="toolbar"><h2>个人入口</h2><label class="search" data-icon="search"><input id="userSearch" type="search" aria-label="搜索用户" placeholder="用户、端口或线路"></label></div>
+<div id="people"></div><p class="muted tip" data-icon="info">用量约每 2 秒采样，存在误差。日、周、月统计使用 UTC 时间。</p></section>
 <section id="exports" hidden>
-<h1>客户端与订阅</h1><p class="muted">多个客户端共用同一份线路清单。各客户端分别选择出口，策略不会跨设备同步。</p>
-<div class="card"><h2>导出节点</h2><div class="grid"><label>客户端或格式<select id="fmt"></select></label><label>订阅服务 HTTPS 地址（可选）<input id="base" placeholder="https://sub.example.com" autocomplete="off"></label></div>
-<p id="hint"></p><div id="guide" hidden class="card row"><h3>手机策略组</h3>
-<p>专线直出由派网后台选路。链式代理会追加本机设置的落地。延迟优选、故障转移和负载均衡仅使用主端口，可能跨线路切换。</p>
-<p>游戏加速、流媒体、AI 服务按内置域名匹配。游戏默认固定首条主线路，国内网络默认直连，其余跟随出口。可在手机上切换。</p></div><div class="flex"><button class="primary" id="download">下载文件</button><button id="copy">复制订阅地址</button></div>
-<p class="notice">订阅和文件内含代理密码。只通过可信渠道传输。使用订阅前需单独部署 HTTPS 反向代理，仅开放订阅端口的 /sub/ 路径。</p>
-<p class="muted">多条线路的 Stash 和 Mihomo 配置包含自动测速策略，会访问 www.gstatic.com。sing-box 完整配置接管系统流量并使用 Cloudflare DoH。其他格式请按客户端用途导入。</p></div>
-<div class="card row"><h2>访问管理</h2><p>重置后，所有客户端的旧链接立即失效。已下载的节点仍可使用，如需撤销请同时更换对应线路的代理密码。</p><button id="rotate" class="red">重置所有订阅链接</button></div>
-</section></div></main>
+<div class="heading"><h1>客户端与订阅</h1></div>
+<div class="columns"><div class="card"><h2 data-icon="feed">导出通用节点</h2><p class="muted">包含所有线路，仅供管理员和有完整权限的设备使用。</p>
+<label>客户端或格式<select id="fmt"></select></label><p id="hint" class="hint"></p>
+<button class="primary" id="download" data-icon="download">下载配置文件</button>
+<hr><h3>自动更新订阅</h3><p class="muted">需配置 HTTPS 反向代理，仅开放订阅端的 /sub/ 路径。</p>
+<label>订阅服务地址<input id="base" placeholder="https://sub.example.com" autocomplete="off"></label><button id="copy" data-icon="link">复制订阅地址</button></div>
+<div class="stack">
+<div class="card"><h2 data-icon="users">分发给个人</h2><p>请使用个人订阅，确保线路权限、用量和到期限制生效。</p><button id="toUsers">前往用户管理 →</button></div>
+<div id="guide" hidden class="card"><h3>手机策略组</h3><p>游戏默认固定首条主线路，国内网络默认直连，其他业务跟随出口。固定端口只走对应落地。</p></div>
+<div class="card"><h3>密钥安全</h3><p>文件和链接含访问凭据。重置后旧链接失效，已下载的节点仍需单独换密钥。</p><button id="rotate" class="red">重置所有订阅链接</button></div>
+</div></div></section></div></div></main>
 <dialog id="batch"><form id="importer"><div class="flex"><h2 id="batchTitle"></h2><button class="push" type="button" onclick="$('batch').close()">关闭</button></div>
 <label>节点链接、Base64、Clash YAML 或 sing-box JSON<textarea name="text" rows="7" spellcheck="false" autocomplete="off" placeholder="每行一个节点，限 64 KiB"></textarea></label>
-<p class="muted">仅支持公网 IP。SS、VLESS、Trojan、Hysteria2、TUIC、SOCKS5 支持限定参数。SOCKS5 本身不加密。首个节点将成为空线路的默认落地。</p>
+<p class="muted">仅支持公网 IP。可导入 SS/2022、VMess、VLESS、Trojan、AnyTLS、Hysteria2、TUIC 和 SOCKS5 的部分配置。SOCKS5 本身不加密。首个节点将成为空线路的默认落地。</p>
 <label>或复制其他线路的落地（一次性副本）<select id="sourceLine" name="source"></select></label>
 <p class="notice" id="batchError" hidden></p><button class="primary">校验并导入</button></form></dialog>
 <dialog id="customer"><form id="customerForm"><div class="flex"><h2>入口与权限</h2><button class="push" type="button" onclick="$('customer').close()">关闭</button></div>
 <div class="grid">
+<h3 class="sub">用户信息</h3>
 <label>用户标识<input name="uid" required pattern="[a-z][a-z0-9_]{0,23}" placeholder="player01"></label>
 <label>到期时间（本地时间）<input name="expiry" type="datetime-local"></label>
+<h3 class="sub">端口与用量</h3>
 <label>独立 SS 端口<input name="port" type="number" min="1024" max="65535" required></label>
 <label>本机统计端口<input name="control" type="number" min="1024" max="65535" required></label>
 <label>累计流量上限（MiB，0 不限）<input name="quota" type="number" min="0" max="10000000" required></label></div>
 <p>授权线路</p><div id="choices" class="flex"></div><p class="muted">第一条勾选线路决定入口地址，请先在防火墙限制 SS 端口来源。统计端口只监听回环。</p>
-<div class="grid"><label>AUTO 算法<select name="mode"><option value="latency">核心延迟优选</option><option value="quality">质量优选 · 主动探测</option></select></label><label>默认调度<select name="final"></select></label><label>游戏域名固定线路<select name="game"></select></label></div>
-<label>自定义规则（逐行按优先级匹配，排在游戏规则前）<textarea rows="5" name="rules" placeholder="DOMAIN-SUFFIX,example.org,iwan0&#10;DST-PORT,443,AUTO&#10;NETWORK,udp,REJECT"></textarea></label>
-<small>支持 DOMAIN、DOMAIN-SUFFIX、IP-CIDR、NETWORK、DST-PORT 和 PORT-RANGE。目标为授权线路、AUTO（多线）或 REJECT。</small>
+<div class="grid"><label>默认调度<select name="final"></select></label><label>游戏域名固定线路<select name="game"></select></label></div>
+<label>自定义规则（依次匹配本地规则、远程规则、游戏域名、默认调度）<textarea rows="5" name="rules" placeholder="DOMAIN-SUFFIX,example.org,iwan0&#10;DST-PORT,443,AUTO&#10;NETWORK,udp,REJECT"></textarea></label>
+<small>支持域名、关键词、正则、源和目标网段、端口、协议和 AND / OR / NOT。示例 AND,NETWORK=udp;DST-PORT=443,iwan0。目标为授权线路、AUTO（手动切换组，重启默认首条）或 REJECT。</small>
 <p class="notice" id="userError" hidden></p><button class="primary">保存 · 暂不启动</button></form></dialog>
 <dialog id="distribution"><h2>用户订阅</h2><label>独立 HTTPS 订阅域名<input id="domain" placeholder="https://sub.example.com"></label><label>格式<select id="userfmt"></select></label>
 <p class="muted">二维码含个人访问密钥，请勿公开。需要配置 HTTPS 反向代理。</p><div class="flex"><button id="userCopy">复制链接</button><button id="qr">显示二维码</button><button onclick="$('distribution').close()">关闭</button></div>
 <img id="qrImage" alt="个人订阅二维码" hidden style="width:100%;max-width:340px"><p id="distError"></p></dialog>
 <dialog id="edit"><form id="config"><div class="flex"><h2 id="title">新增线路</h2><button class="push" type="button" id="close">关闭</button></div>
 <div class="grid">
+<h3 class="sub">入口与路径</h3>
 <label>隧道接口<input name="name" pattern="iwan[0-9]{1,4}" required></label>
 <label>服务器 IP<input name="server" required></label>
 <label>派网 UDP 端口<input name="port" type="number" min="1" max="65535" required></label>
 <label>路径标签 srlinks<input name="srlinks" type="number" min="1" max="65535" required></label>
+<h3 class="sub">隧道认证</h3>
 <label>隧道用户名<input name="username" autocomplete="off"></label>
 <label>隧道密码<input type="password" name="password" autocomplete="new-password"></label>
 <label>MTU（与对端一致）<input name="mtu" type="number" min="1280" max="1500" required></label>
 <label>隧道加密<select name="encrypt"><option value="1">启用</option><option value="0">不启用</option></select></label>
 <label>SR 密钥（可选）<input name="srpassword" type="password" autocomplete="new-password"></label>
+<h3 class="sub">代理入口</h3>
 <label>客户端连接的公网 IP<input name="public" required></label>
 <label>VPS 本地监听 IP<input name="listen" required></label>
 <label>代理端口<input name="listen_port" type="number" min="1024" max="65535" required></label>
@@ -79,6 +276,15 @@ fieldset{border:0;min-width:0;padding:0;margin:12px 0}*{box-sizing:border-box}bo
 <label>派网账号<input name="username" required></label>
 <label>派网密码<input name="password" type="password" autocomplete="new-password" required></label>
 </fieldset>
+<fieldset id="dnsFields" class="grid">
+<label>加密协议<select name="dnsType"><option value="https">DoH · HTTPS</option><option value="tls">DoT · TLS</option><option value="quic">DoQ · QUIC</option></select></label>
+<label>公网 IP<input name="dnsIP" required></label>
+<label>DNS 端口<input name="dnsPort" type="number" min="1" max="65535" required></label>
+<label>证书域名<input name="dnsHost" required></label>
+<label>DoH 路径<input name="dnsPath" required></label>
+<label>解析缓存<select name="dnsCache"><option value="yes">启用</option><option value="no">关闭</option></select></label>
+</fieldset>
+<fieldset id="followFields"><label>落地池来源<select name="origin" required></select></label></fieldset>
 <fieldset id="pinFields"><label>独立 SS 端口（留空关闭）<input name="pin_port" type="number" min="1024" max="65535"></label></fieldset>
 <fieldset id="poolFields"><label>附加落地名称<input name="title" maxlength="32" required></label></fieldset>
 <fieldset id="exitFields">
@@ -96,6 +302,11 @@ fieldset{border:0;min-width:0;padding:0;margin:12px 0}*{box-sizing:border-box}bo
 <script>
 const $=id=>document.getElementById(id)
 let token='',state,mode,timer,refreshing=false
+function showError(id,message){
+ const el=$(id)
+ el.hidden=false;el.textContent=message;el.setAttribute('role','alert')
+ el.scrollIntoView({block:'center'})
+}
 function tell(t){$('toast').textContent=t;$('toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,4200)}
 async function api(op,data={}){
  const download=op.startsWith('download/')
@@ -106,6 +317,7 @@ async function api(op,data={}){
  return download?r.blob():r.json()
 }
 function tab(isExport,users=false){
+ window.scrollTo(0,0)
  $('customers').hidden=!users;$('userTab').classList.toggle('active',users)
  if(users){$('routes').hidden=$('exports').hidden=true;$('routesTab').classList.remove('active');$('exportTab').classList.remove('active');return}
  $('routes').hidden=isExport;$('exports').hidden=!isExport
@@ -122,18 +334,18 @@ function showForm(line){
  }
  f.elements.namedItem('name').readOnly=!!line
  for(const k of ['username','password'])f.elements.namedItem(k).required=!line
- $('title').textContent=line?'编辑 '+line.name:'新增线路';$('formError').hidden=true;$('edit').showModal()
+ $('title').textContent=line?'编辑 '+line.name:'新增线路';$('formError').hidden=true;$('edit').showModal();$('edit').scrollTop=0
 }
 $('close').onclick=()=>$('edit').close()
 $('edit').onclose=()=>$('config').reset()
 $('config').onsubmit=async e=>{
  e.preventDefault()
  try{await api(mode,Object.fromEntries(new FormData(e.target)));$('edit').close();tell('配置已保存');await refresh()}
- catch(err){$('formError').hidden=false;$('formError').textContent=err.message}
+ catch(err){showError('formError',err.message)}
 }
 $('add').onclick=()=>showForm()
 const units={active:'运行',inactive:'停止',failed:'失败',unknown:'未知',activating:'启动中',deactivating:'停止中'}
-const exits={direct:'由派网选路',shadowsocks:'Shadowsocks',trojan:'Trojan + TLS',vless:'VLESS + TLS',socks:'SOCKS5',hysteria2:'Hysteria2',tuic:'TUIC'}
+const exits={vmess:'VMess + TLS',anytls:'AnyTLS',direct:'由派网选路',shadowsocks:'Shadowsocks',trojan:'Trojan + TLS',vless:'VLESS + TLS',socks:'SOCKS5',hysteria2:'Hysteria2',tuic:'TUIC'}
 function toggle(field,off){field.hidden=off;field.disabled=off}
 $('kind').onchange=()=>{
  const kind=$('kind').value
@@ -161,28 +373,37 @@ function targets(line){
 function options(line,op,item){
  const form=$('options')
  form.reset()
- const titles={pool:item?'更换附加落地':'添加落地',pin:'固定落地 · '+(item?.title||''),split:'VPS 分流',account:'更换专线账号',egress:'设置落地',labels:'订阅名称',dedicated:'增加专线直出'}
+ const titles={dns:'加密 DNS',follow:line.follow?'解除共享':'共享落地池',pool:item?'更换附加落地':'添加落地',pin:'固定落地 · '+(item?.title||''),split:'VPS 分流',account:'更换专线账号',egress:'设置落地',labels:'订阅名称',dedicated:'增加专线直出'}
  $('heading').textContent=titles[op]+' · '+line.name
- for(const k of ['account','labels','dedicated','split','pin','pool'])toggle($(k+'Fields'),op!==k)
+ for(const k of ['account','labels','dedicated','split','pin','pool','dns','follow'])toggle($(k+'Fields'),op!==k)
  for(const key of Object.keys(services)){
  const sel=form.elements.namedItem(key)
  sel.replaceChildren(...targets(line).map(([value,text])=>new Option(text,value)))
  sel.value=line.policy[key]||''
  }
+ const f=form.elements,r=line.resolver
+ f.dnsIP.value=r.server;f.dnsHost.value=r.sni;f.dnsType.value=r.type;f.dnsPort.value=r.port
+ f.dnsCache.value=r.cache?'yes':'no';f.dnsPath.value=r.path
+ f.dnsPath.parentElement.hidden=f.dnsPath.disabled=r.type!=='https'
+ f.dnsType.onchange=()=>{const https=f.dnsType.value==='https';f.dnsPort.value=https?443:853;f.dnsPath.parentElement.hidden=f.dnsPath.disabled=!https}
+ const origins=state.lines.filter(x=>x.name!==line.name&&!x.follow&&x.pool.length)
+ f.origin.replaceChildren(...(line.follow?[new Option('解除并保留当前副本','detach')]:origins.map(x=>new Option(x.name+' · '+x.pool.length+' 个落地',x.name))))
  toggle($('exitFields'),!['egress','pool'].includes(op))
  form.elements.namedItem('pin_port').value=item?.port||''
  form.elements.namedItem('title').value=item?.title||''
  $('kind').options[0].hidden=$('kind').options[0].disabled=op==='pool'||line.pool.length>1
  for(const k of ['label','landing','extra_port'])form.elements.namedItem(k).value=line[k]||''
- form.elements.namedItem('landing').disabled=line.egress==='direct'
+ form.elements.namedItem('landing').disabled=line.egress==='direct'||!!line.follow
  const protocol=op==='pool'?(item?.kind||'shadowsocks'):line.egress
- $('kind').value=['direct','trojan','shadowsocks','vless'].includes(protocol)?protocol:'shadowsocks';$('kind').onchange()
+ $('kind').value=op==='egress'&&!line.pool.length?'shadowsocks':['direct','trojan','shadowsocks','vless'].includes(protocol)?protocol:'shadowsocks';$('kind').onchange()
  $('instructions').textContent={
+ dns:'只处理本线路网关的域名解析。请填写同一服务商提供的 IP、协议、端口和证书域名。手机本地 DNS 需另行配置。',
+ follow:line.follow?'解除后保留当前落地及端口，不再跟随来源更新。':'落地和名称跟随来源更新，DNS、分流和监听端口独立。手动改动来源前请停止所有成员。订阅自动更新可能重启成员代理。',
  pool:'使用当前专线连接此落地。保存后在 VPS 分流中指定业务，或设置固定端口。更换时请重新填写连接参数。',
  pin:'此端口仅走指定落地，跳过主端口分流。请限制防火墙来源并更新业务分流订阅。留空将关闭此端口。',
  split:'主端口按单项域名、业务分类、其余 UDP 顺序匹配，未命中走默认落地。优选会经所有落地测试 www.gstatic.com。选直出仍经派网。',
  account:'沿用已有入口和路径。保存后需启动线路验证账号，不会从后台拉取新线路。',
- egress:'切回派网选路会移除附加直出端口和 VPS 分流。更换落地后请重新设置落地名称。',
+ egress:'切回派网选路会移除固定端口、附加直出端口和 VPS 分流。更换落地后请重新设置落地名称。',
  labels:'业务分流订阅使用此名称。支持中文、英文、数字、空格和 _ . - 。更名后请更新订阅并检查策略选择。',
  dedicated:'为同一专线增加独立密码的 SS 入口，跳过本机落地，仍由派网选路。仅业务分流订阅提供此节点。请先限制防火墙来源，再开放对应 TCP 和 UDP 端口。'
  }[op]
@@ -191,13 +412,20 @@ function options(line,op,item){
  e.preventDefault()
  const values=Object.fromEntries(new FormData(form))
  const payload=op==='split'?{policy:Object.fromEntries(Object.entries(values).filter(([k,v])=>k in services&&v))}:values
+ if(op==='dns')payload.resolver={type:f.dnsType.value,port:f.dnsPort.value,server:f.dnsIP.value,sni:f.dnsHost.value,path:f.dnsPath.value,cache:f.dnsCache.value==='yes'}
+ if(op==='follow')payload.source=line.follow?'':f.origin.value
  if(item)payload.target=item.tag
+ if(op==='egress'&&line.pool.length&&payload.kind==='direct'&&!confirm('将移除默认落地、固定端口、直出端口和分流规则。确定继续？'))return
  try{await api(op,{name:line.name,...payload});$('settings').close();tell(op==='labels'?'名称已保存，请更新业务分流订阅':'已保存，请启动线路验证');await refresh()}
- catch(err){$('optionsError').hidden=false;$('optionsError').textContent=err.message}
+ catch(err){showError('optionsError',err.message)}
  }
- $('settings').showModal()
+ $('settings').showModal();$('settings').scrollTop=0
 }
-function bytes(v){return v===null?'—':(v/1048576).toFixed(2)+' MiB'}
+function bytes(v){
+ if(v==null)return '—'
+ const i=Math.min(4,Math.max(0,Math.floor(Math.log2(v||1)/10)))
+ return (v/1024**i).toFixed(i?2:0)+' '+['B','KiB','MiB','GiB','TiB'][i]
+}
 function batch(line){
  const f=$('importer');f.reset()
  $('batchTitle').textContent='批量导入 · '+line.name
@@ -210,7 +438,7 @@ function batch(line){
  if(data.source&&data.text.trim())throw Error('请选择一种来源')
  const result=await api(data.source?'share':'import',{name:line.name,...data})
  $('batch').close();tell('已添加 '+result.added+' 个落地，重复项已忽略');await refresh()
- }catch(err){$('batchError').hidden=false;$('batchError').textContent=err.message}
+ }catch(err){showError('batchError',err.message)}
  }
  $('batch').showModal()
 }
@@ -225,7 +453,7 @@ function editor(user){
  const selected=()=>[...$('choices').querySelectorAll(':checked')].map(x=>x.value)
  function adjust(){
  const paths=selected(),final=fields.final.value,game=fields.game.value
- fields.final.replaceChildren(...(paths.length>1?[new Option('跨线自动选择','AUTO')]:[]),...paths.map(k=>new Option(k,k)))
+ fields.final.replaceChildren(...(paths.length>1?[new Option('手动切换组','AUTO')]:[]),...paths.map(k=>new Option(k,k)))
  fields.game.replaceChildren(new Option('跟随默认',''),...paths.map(k=>new Option(k,k)))
  if(paths.includes(final))fields.final.value=final
  if(paths.includes(game))fields.game.value=game
@@ -237,16 +465,16 @@ function editor(user){
  el.append(c,line.name);$('choices').append(el)
  }
  adjust()
- if(user){fields.mode.value=user.mode;fields.final.value=user.final;fields.game.value=user.game}
+ if(user){fields.final.value=user.final;fields.game.value=user.game}
  f.onsubmit=async e=>{
  e.preventDefault()
  const obj=Object.fromEntries(new FormData(f))
  obj.paths=selected();obj.expires=obj.expiry?Math.floor(new Date(obj.expiry).getTime()/1000):0
  try{if(!obj.paths.length)throw Error('至少选择一条线路')
  await api('user-save',obj);$('customer').close();await refresh();tell('配置已保存，请手动启用')}
- catch(err){$('userError').hidden=false;$('userError').textContent=err.message}
+ catch(err){showError('userError',err.message)}
  }
- $('customer').showModal()
+ $('customer').showModal();$('customer').scrollTop=0
 }
 function distribute(u){
  $('domain').value=$('base').value
@@ -267,126 +495,258 @@ function distribute(u){
  $('distribution').onclose=()=>$('qrImage').removeAttribute('src')
  $('distribution').showModal()
 }
+const shapes={
+ route:'M7 5h10a4 4 0 1 1 0 8H7a3 3 0 1 0 0 6h10 M7 5a2 2 0 1 1-4 0 2 2 0 1 1 4 0M21 19a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+ users:'M16 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M17 4a3.5 3.5 0 0 1 0 7m1 4q4 1 4 6',
+ feed:'M5 5a14 14 0 0 1 14 14M5 11a8 8 0 0 1 8 8M7 18a1 1 0 1 1-2 0 1 1 0 0 1 2 0',
+ logout:'M10 4H4v16h6M9 12h12m-5-5 5 5-5 5',lock:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3m-4 5v2',
+ refresh:'M20 5v6h-6M4 19v-6h6M20 11A8 8 0 0 0 5 8M4 13a8 8 0 0 0 15 3',
+ plus:'M5 12h14M12 5v14',server:'M3 4h18v6H3zM3 14h18v6H3zM7 7h1M7 17h1',
+ pulse:'M2 12h5l3-9 4 18 3-9h5',link:'M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1',
+ chip:'M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3',
+ search:'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0m-2 5 6 6',
+ info:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v6m0-10v.5',
+ download:'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',chev:'M6 9l6 6 6-6'
+}
+function icon(el,key){
+ const svg=document.createElementNS('http://www.w3.org/2000/svg','svg')
+ const path=document.createElementNS(svg.namespaceURI,'path')
+ for(const [k,v] of Object.entries({class:'icon',viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':1.8,'stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':true}))svg.setAttribute(k,v)
+ path.setAttribute('d',shapes[key]);svg.append(path);el.prepend(svg)
+}
+for(const el of document.querySelectorAll('[data-icon]'))icon(el,el.dataset.icon)
+function node(parent,tag,cls='',text=''){
+ const el=document.createElement(tag)
+ el.className=cls;el.textContent=text;parent.append(el)
+ return el
+}
+function button(parent,label,fn,cls=''){
+ const b=node(parent,'button',cls,label)
+ b.onclick=fn
+ return b
+}
+function empty(parent,title,desc){
+ const box=node(parent,'div','card empty')
+ icon(box,'route');node(box,'h3','',title);node(box,'p','muted',desc)
+}
+function dataGrid(parent,values){
+ const grid=node(parent,'div','data')
+ for(const [k,v] of values){
+ const pair=node(grid,'div')
+ node(pair,'small','',k);node(pair,'b','',v)
+ }
+}
+function record(parent,key,title,badge,style,subtitle,stats,action,expanded,expand){
+ const el=node(parent,'article','card record'),head=node(el,'div','summary')
+ icon(node(head,'div','tile'),parent.id==='people'?'users':'route')
+ const ident=node(head,'div','ident'),row=node(ident,'div','flex')
+ node(row,'h3','',title);node(row,'span','badge '+style,badge)
+ node(ident,'small','',subtitle)
+ stats.forEach(([k,v],i)=>{
+ const pair=node(head,'div',i?'stat optional':'stat')
+ node(pair,'small','',k);node(pair,'b','',v)
+ })
+ const run=button(head,action[0],action[1],action[2])
+ run.disabled=!!action[3]
+ run.setAttribute('aria-label',action[0]+' '+key)
+ const trigger=button(head,'',expand,'expand')
+ trigger.setAttribute('aria-label','管理 '+key);trigger.setAttribute('aria-expanded',expanded)
+ icon(trigger,'chev')
+ head.onclick=e=>{if(!e.target.closest('button'))trigger.click()}
+ if(expanded)return node(el,'div','detail')
+}
+let activeLine,activeUser,linePage='概览'
+const matches=(id,values)=>values.join(' ').toLowerCase().includes($(id).value.trim().toLowerCase())
 function customers(){
  $('load').textContent=state.host.load
  $('mem').textContent=state.host.memory+'%'
  $('live').textContent=state.users.filter(u=>u.service==='active').length
- $('people').replaceChildren()
- if(!state.users.length)$('people').innerHTML='<div class="card empty">添加用户后可分配线路、设置流量上限和生成个人订阅。</div>'
+ const people=$('people')
+ people.replaceChildren()
  $('newUser').disabled=!state.lines.length
- for(const u of state.users){
- const el=document.createElement('div');el.className='card row'
- el.innerHTML='<div class="flex"><h3></h3><span class="badge"></span></div><p></p><small></small><div class="flex row"></div>'
- el.querySelector('h3').textContent=u.uid+' · '+u.port
- el.querySelector('span').textContent=u.valid?units[u.service]:'过期或超额'
- const s=u.stats,live=u.service==='active'&&Date.now()/1000-s.time<15
- el.querySelector('p').textContent=u.paths.join(' / ')+'　默认 '+u.final+'　游戏 '+(u.game||'跟随默认')+'　用量 '+bytes(s.used??null)+' / '+(u.quota?u.quota+' MiB':'不限')
- el.querySelector('small').textContent=live?'活动连接 '+s.connections+'　'+(s.selected?'优选 '+s.selected+'　':'')+Object.entries(s.delays).map(([k,v])=>k+' '+(v?v+' ms':'未测通')).join(' · '):'暂无实时样本'
- if(live&&s.upRate!==undefined)el.querySelector('small').textContent+='　↑ '+bytes(s.upRate)+'/s　↓ '+bytes(s.downRate)+'/s'
- if(live)for(const [name,h] of Object.entries(s.health||{})){
- const line=document.createElement('p')
- line.textContent=name+' · '+(h.last?h.last+' ms':'探测失败')+' · 耗时波动 '+h.jitter+' ms · HTTP 失败 '+h.failed+'/'+h.count+'　'+h.history.map(n=>n?'▂▃▄▅▆▇'[Math.min(5,Math.floor(n/50))]:'×').join('')
- el.insertBefore(line,el.lastChild)
- }
- for(const [op,label] of [['start','启用'],['stop','停用'],['edit','编辑'],['link','订阅'],['rotate','更换密钥'],['delete','删除']]){
- const b=document.createElement('button');b.textContent=label
- b.onclick=async()=>{
- if(op==='link')return distribute(u)
- if(op==='rotate'&&u.service==='active')return tell('请先停用，换密钥后旧订阅与节点将失效')
- if(op==='edit')return u.service==='active'?tell('请先停用'):editor(u)
- if(!confirm('确定'+label+'用户 '+u.uid+'？'))return
+ const list=state.users.filter(u=>matches('userSearch',[u.uid,u.port,...u.paths]))
+ if(!state.users.length)empty(people,'还没有用户',state.lines.length?'添加用户，分配线路和用量，生成个人订阅。':'请先在「线路管理」新增线路。')
+ else if(!list.length)empty(people,'未找到用户','请更换搜索词。')
+ if(activeUser===undefined&&list.length)activeUser=innerWidth>650?list[0].uid:null
+ for(const u of list){
+ const s=u.stats,on=u.service==='active',live=on&&Date.now()/1000-s.time<15
+ const available=['inactive','failed'].includes(u.service)
+ async function run(op,label){
+ if(!confirm(op==='rotate'?'确定更换 '+u.uid+' 的密钥？旧订阅与节点将失效。':'确定'+label+'用户 '+u.uid+'？'))return
  try{await api('user-'+op,{uid:u.uid});await refresh()}catch(e){tell(e.message)}
- };el.lastChild.append(b)
  }
- $('people').append(el)
+ const detail=record(people,u.uid,u.uid,u.valid?units[u.service]:'过期或超额',
+ !u.valid||u.service==='failed'?'bad':on?'ok':'','SS '+u.port+' · '+u.paths.length+' 条线路',
+ [['累计用量',bytes(s.used)],['流量上限',u.quota?u.quota+' MiB':'不限']],
+ on?['停用',()=>run('stop','停用')]:['启用',()=>run('start','启用'),'start',!available||!u.valid],
+ activeUser===u.uid,()=>{activeUser=activeUser===u.uid?null:u.uid;customers();if(activeUser)reveal(people.querySelector('.detail').parentElement)})
+ if(!detail)continue
+ const actions=node(detail,'div','actions')
+ button(actions,'编辑权限',()=>available?editor(u):tell('请先停用用户'))
+ button(actions,'个人订阅',()=>distribute(u),'primary').disabled=!on||!u.valid
+ if(!on||!u.valid)node(actions,'small','','启用后可获取订阅')
+ const sample=s.days?u.totals:{}
+ dataGrid(detail,[['授权线路',u.paths.join(' / ')],['默认调度',u.final==='AUTO'?'手动切换组':u.final],['游戏域名',u.game||'跟随默认'],
+ ['今日',bytes(sample.today)],['近 7 天',bytes(sample.week)],['本月',bytes(sample.month)],
+ ['累计用量',bytes(s.used)+' / '+(u.quota?u.quota+' MiB':'不限')],['远程规则',u.remote_count+' 条'],['到期时间',u.expires?new Date(u.expires*1000).toLocaleString():'不限']])
+ node(detail,'p','muted',live?'活动连接 '+s.connections+(s.upRate!==undefined?'　↑ '+bytes(s.upRate)+'/s　↓ '+bytes(s.downRate)+'/s':''):'暂无实时样本')
+ if(live&&u.paths.length>1&&u.selectable){
+ const picker=node(node(detail,'label','','手动切换组 · 新连接生效，重启恢复首条'),'select')
+ for(const name of u.paths)picker.add(new Option(name,name))
+ picker.value=s.selected||u.paths[0]
+ picker.onchange=async()=>{
+ try{await api('user-select',{uid:u.uid,path:picker.value});tell('已切换手动组')}
+ catch(e){tell(e.message);picker.value=s.selected||u.paths[0]}
+ }
+ }
+ const danger=node(detail,'div','actions danger')
+ button(danger,'更换密钥',()=>available?run('rotate','更换密钥'):tell('请先停用用户'))
+ button(danger,'删除用户',()=>run('delete','删除'),'red')
  }
 }
 $('newUser').onclick=()=>editor()
 $('recheck').onclick=()=>refresh().catch(e=>tell(e.message))
-
+$('toUsers').onclick=()=>tab(false,true)
+$('userSearch').oninput=customers
+$('lineSearch').oninput=$('lineFilter').onchange=lines
 const snapshots=new Map()
-function render(){
- customers()
- const list=state.lines
- $('total').textContent=list.length;$('ready').textContent=list.filter(x=>x.ready).length;$('active').textContent=list.filter(x=>x.proxy==='active').length
- $('rows').replaceChildren()
- if(!list.length)$('rows').innerHTML='<div class="card empty"><h2>还没有线路</h2><p class="muted">请准备服务商提供的 Linux 拨号参数，再添加第一条线路。</p></div>'
- for(const line of list){
- const el=document.createElement('div');el.className='card row'
- el.innerHTML='<div class="flex"><h3></h3><span class="badge"></span><div class="push flex"></div></div><p></p><small></small>'
- el.querySelector('h3').textContent=(line.label?line.label+' · ':'')+line.name
- const badge=el.querySelector('.badge');badge.textContent=line.ready?'接口就绪':'接口未就绪';badge.classList.toggle('ok',line.ready)
- el.querySelector('p').textContent='代理入口 '+(line.public.includes(':')?'['+line.public+']':line.public)+':'+line.listen_port+'　隧道 IPv4 '+(line.ips.join('、')||'—')+'　隧道 '+units[line.tunnel]+' · 代理进程 '+units[line.proxy]
- el.querySelector('small').textContent='接收 '+bytes(line.traffic[0])+'　发送 '+bytes(line.traffic[1])+'　MTU '+line.mtu+'　出口配置 · '+exits[line.egress]+(line.landing?' · '+line.landing:'')+(line.extra_port?'　直出端口 '+line.extra_port:'')
- const previous=snapshots.get(line.name),now=Date.now()
- if(previous&&now-previous.at>=1000&&line.traffic.every((v,i)=>v!==null&&previous.data[i]!==null&&v>=previous.data[i])){
- const rates=line.traffic.map((v,i)=>bytes((v-previous.data[i])*1000/(now-previous.at))+'/s')
- el.querySelector('small').textContent+='　↓ '+rates[0]+' ↑ '+rates[1]
+function lineDetails(detail,line,stopped){
+ const {name,pool,policy,follow,resolver}=line
+ const members=state.lines.filter(x=>x.follow===name).map(x=>x.name)
+ const tabs=node(detail,'div','switcher')
+ for(const title of ['概览','落地池','业务分流','设置']){
+ const b=button(tabs,title,()=>{linePage=title;detail.replaceChildren();lineDetails(detail,line,stopped);detail.querySelector('.chosen').focus({preventScroll:true})},title===linePage?'chosen':'')
+ b.setAttribute('aria-pressed',title===linePage)
  }
- snapshots.set(line.name,{data:line.traffic,at:now})
- if(Object.keys(line.policy).length)el.querySelector('small').textContent+='　VPS 分流 · '+Object.entries(line.policy).map(([k,v])=>services[k]+' → '+new Map(targets(line)).get(v)).join('、')
- for(const [op,title] of [['start','启动'],['stop','停止'],['edit','编辑'],['account','账号'],['labels','订阅名称'],['split','VPS 分流'],['dedicated','直出端口'],['egress','落地'],['batch','批量导入'],['rekey','更换代理密码'],['delete','删除']]){
- if(['split','dedicated'].includes(op)&&line.egress==='direct')continue
- const b=document.createElement('button');b.textContent=title
- if(op==='delete')b.className='red'
- b.onclick=async()=>{if(op==='edit')return showForm(line)
- if(op==='labels')return options(line,op)
- if(['account','egress','dedicated','split','batch'].includes(op)){
- if(![line.tunnel,line.proxy].every(x=>['inactive','failed'].includes(x)))return tell('请先停止线路并刷新状态')
- return op==='batch'?batch(line):options(line,op)
+ const change=fn=>()=>stopped?fn():tell('请先停止线路并刷新状态')
+ const option=(parent,label,op,item,cls)=>button(parent,label,change(()=>options(line,op,item)),cls)
+ if(linePage==='概览'){
+ const rates=snapshots.get(name)?.rates
+ dataGrid(detail,[['隧道服务',units[line.tunnel]],['代理进程',units[line.proxy]],['隧道 IPv4',line.ips.join('、')||'—'],
+ ['默认出口',line.landing||exits[line.egress]],['加密 DNS',({https:'DoH',tls:'DoT',quic:'DoQ'})[resolver.type]+' · '+resolver.server],['MTU',line.mtu],
+ ['累计接收',bytes(line.traffic[0])],['累计发送',bytes(line.traffic[1])],['实时速率',rates?'↓ '+rates[0]+' ↑ '+rates[1]:'—']])
+ if(follow)node(detail,'small','','落地池共享自 '+follow)
+ if(members.length)node(detail,'small','','共享给 '+members.join('、'))
+ }else if(linePage==='落地池'){
+ const bar=node(detail,'div','flex')
+ node(bar,'h3','push','落地节点 · '+pool.length+' / 16')
+ if(follow){
+ node(bar,'small','','共享自 '+follow)
+ option(bar,'解除共享','follow')
+ }else{
+ if(!pool.length&&state.lines.some(x=>x.pool.length&&!x.follow))option(bar,'共享落地池','follow')
+ if(pool.length<16){
+ button(bar,'批量导入',change(()=>batch(line)))
+ option(bar,pool.length?'添加落地':'设置默认落地',pool.length?'pool':'egress',null,'primary')
  }
- if(!confirm('确定'+title+' · '+line.name+'？'+(op==='rekey'?'需在所有客户端更新节点。':'')))return
- b.disabled=true
- try{await api(op,{name:line.name});tell('操作已执行，请核对服务状态');await refresh()}catch(e){tell(e.message)}finally{b.disabled=false}}
- el.querySelector('.push').append(b)
  }
- if(line.pool.length){
- const stopped=()=>[line.tunnel,line.proxy].every(x=>['inactive','failed'].includes(x))
- function action(parent,title,fn){
- const b=document.createElement('button');b.textContent=title
- b.onclick=()=>stopped()?fn():tell('请先停止线路并刷新状态')
- parent.append(b)
- }
- const header=document.createElement('div');header.className='flex row'
- header.textContent='落地节点 · '+line.pool.length+' / 16'
- if(line.pool.length<16)action(header,'＋ 添加落地',()=>options(line,'pool'))
- el.append(header)
- for(const item of line.pool){
- const row=document.createElement('div');row.className='flex row'
- row.textContent=(item.tag==='exit'&&item.title!=='默认落地'?'默认 · ':'')+item.title+' · '+exits[item.kind]+(item.port?' · SS '+item.port:'')
- action(row,'固定端口',()=>options(line,'pin',item))
- if(item.tag!=='exit'){
- action(row,'更换',()=>options(line,'pool',item))
- action(row,'移除',async()=>{
- const selected=Object.values(line.policy)
- if(selected.includes(item.tag)||(line.pool.length===2&&selected.includes('best')))return tell('请先修改 VPS 分流，解除该落地或优选引用')
+ if(!pool.length)node(detail,'p','muted','目前由派网选路。设置落地后，可将不同业务分配给不同出口。')
+ if(members.length)node(detail,'p','muted','共享给 '+members.join('、')+'。更改节点前请先停止成员线路。')
+ for(const item of pool){
+ const row=node(detail,'div','item'),label=node(row,'div','grow')
+ node(label,'b','',item.title)
+ node(label,'small','',(item.tag==='exit'?'默认 · ':'')+exits[item.kind]+(item.port?' · SS '+item.port:''))
+ option(row,'固定端口','pin',item)
+ if(follow)continue
+ if(item.tag==='exit'){option(row,'设置默认出口','egress');continue}
+ option(row,'更换','pool',item)
+ button(row,'移除',change(async()=>{
+ const selected=Object.values(policy)
+ if(selected.includes(item.tag)||(pool.length===2&&selected.includes('best')))return tell('请先在业务分流中解除该落地或优选引用')
  if(!confirm('移除 '+item.title+' 及其固定端口？'))return
- try{await api('pool',{name:line.name,target:item.tag,kind:'direct'});await refresh()}catch(e){tell(e.message)}
- })
+ try{await api('pool',{name,target:item.tag,kind:'direct'});await refresh()}catch(e){tell(e.message)}
+ }),'red')
  }
- el.append(row)
+ }else if(linePage==='业务分流'){
+ const map=new Map(targets(line))
+ const bar=node(detail,'div','flex')
+ node(bar,'h3','push','主端口 · '+line.listen_port)
+ if(pool.length)option(bar,'编辑分流','split',null,'primary')
+ else node(detail,'p','muted','请先在落地池设置默认落地。')
+ for(const [k,label] of Object.entries(services)){
+ if(!policy[k])continue
+ const row=node(detail,'div','item')
+ node(row,'span','grow',label);node(row,'b','',map.get(policy[k]))
  }
+ const row=node(detail,'div','item')
+ node(row,'span','muted grow','未匹配流量');node(row,'b','',map.get('exit')||'由派网选路')
+ }else{
+ dataGrid(detail,[['隧道服务器',address(line.server,line.port)],['本地监听',address(line.listen,line.listen_port)],['直出端口',line.extra_port||'未开启']])
+ const assigned=state.users.filter(u=>u.paths.includes(name)).map(u=>u.uid)
+ if(assigned.length)node(detail,'p','notice','编辑线路、换代理密码或删除前，请先解除用户授权。关联用户为 '+assigned.join('、'))
+ if(members.length)node(detail,'p','notice','删除前请先解除以下线路的共享关系。'+members.join('、'))
+ const actions=node(detail,'div','actions')
+ button(actions,'编辑线路',change(()=>showForm(line)))
+ option(actions,'更换账号','account')
+ button(actions,'订阅名称',()=>options(line,'labels'))
+ option(actions,'加密 DNS','dns')
+ if(pool.length)option(actions,'直出端口','dedicated')
+ const danger=node(detail,'div','actions danger')
+ for(const [op,label] of [['rekey','更换代理密码'],['delete','删除线路']])
+ button(danger,label,change(()=>lineAction(line,op,label)),op==='delete'?'red':'')
  }
- $('rows').append(el)
+}
+async function lineAction(line,op,label){
+ if(!confirm('确定'+label+' · '+line.name+'？'+(op==='rekey'?'需在所有客户端更新节点。':'')))return
+ try{await api(op,{name:line.name});await refresh();tell('操作已执行，请核对服务状态')}catch(e){tell(e.message)}
+}
+function address(ip,port){return (ip.includes(':')?'['+ip+']':ip)+':'+port}
+function reveal(el){
+ const bounds=el.getBoundingClientRect(),mobile=innerWidth<=900
+ if(bounds.top<(mobile?66:10)||bounds.top>innerHeight-300)
+ window.scrollBy(0,bounds.top-(mobile?72:18))
+}
+function lines(){
+ const rows=$('rows')
+ rows.replaceChildren()
+ const failed=x=>[x.proxy,x.tunnel].includes('failed')
+ const filter=$('lineFilter').value
+ const list=state.lines.filter(x=>matches('lineSearch',[x.label,x.name,x.public,x.server,...x.ips])&&
+ ({all:true,ready:x.ready,idle:!x.ready,failed:failed(x)})[filter])
+ if(!state.lines.length)empty(rows,'还没有线路','请准备服务商提供的 Linux 拨号参数，再添加第一条线路。')
+ else if(!list.length)empty(rows,'未找到线路','请更换搜索词或状态筛选条件。')
+ if(activeLine===undefined&&list.length)activeLine=innerWidth>650?list[0].name:null
+ for(const line of list){
+ const name=line.name,stopped=[line.tunnel,line.proxy].every(x=>['inactive','failed'].includes(x))
+ const endpoint=address(line.public,line.listen_port)
+ const detail=record(rows,name,line.label||name,failed(line)?'服务异常':line.ready?'接口就绪':'未就绪',
+ failed(line)?'bad':line.ready?'ok':'',(line.label?name+' · ':'')+endpoint,
+ [['落地节点',line.pool.length+' 个'],['业务分流',Object.keys(line.policy).length+' 条']],
+ stopped?['启动',()=>lineAction(line,'start','启动'),'start']:['停止',()=>lineAction(line,'stop','停止')],
+ activeLine===name,()=>{activeLine=activeLine===name?null:name;linePage='概览';lines();if(activeLine)reveal(rows.querySelector('.detail').parentElement)})
+ if(detail)lineDetails(detail,line,stopped)
  }
+}
+function render(){
+ const list=state.lines,now=Date.now()
+ for(const line of list){
+ const previous=snapshots.get(line.name)
+ let rates
+ if(previous&&now-previous.at>=1000&&line.traffic.every((v,i)=>v!==null&&previous.data[i]!==null&&v>=previous.data[i]))
+ rates=line.traffic.map((v,i)=>bytes((v-previous.data[i])*1000/(now-previous.at))+'/s')
+ snapshots.set(line.name,{data:line.traffic,at:now,rates})
+ }
+ $('total').textContent=list.length;$('ready').textContent=list.filter(x=>x.ready).length;$('active').textContent=list.filter(x=>x.proxy==='active').length
  for(const id of ['download','copy'])$(id).disabled=!list.length
- $('stamp').textContent='更新于 '+new Date().toLocaleTimeString()
+ $('stamp').textContent='更新于 '+new Date().toLocaleTimeString('zh-CN',{hour12:false})
+ customers();lines()
 }
 async function refresh(){
  if(refreshing)return;refreshing=true
  try{state=await api('state');render()}finally{refreshing=false}
 }
 $('login').onsubmit=async e=>{e.preventDefault();token=$('key').value.trim();$('key').value=''
- try{await refresh();$('login').hidden=true;$('app').hidden=false;$('logout').hidden=false
+ $('loginError').textContent='';$('login').querySelector('button').disabled=true
+ try{await refresh();$('welcome').hidden=true;$('app').hidden=false;$('logout').hidden=false
  for(const [key,[label]] of Object.entries(state.formats))$('fmt').add(new Option(label,key))
  $('fmt').onchange=()=>{$('hint').textContent=state.formats[$('fmt').value][2];$('guide').hidden=!$('fmt').value.endsWith('rules')};$('fmt').onchange()
- }catch(e){tell(e.message);token=''}}
+ }catch(e){$('loginError').textContent=e.message;token=''}finally{$('login').querySelector('button').disabled=false}}
 $('logout').onclick=async()=>{try{await api('logout')}finally{location.reload()}}
 $('refresh').onclick=()=>refresh().catch(e=>tell(e.message))
-setInterval(()=>{if(token&&!document.hidden&&!document.querySelector('dialog[open]')&&$('exports').hidden)refresh().catch(()=>$('stamp').textContent='状态更新失败')},15000)
+setInterval(()=>{if(token&&state&&!document.hidden&&!document.activeElement.matches('select, .record button:focus-visible')&&!document.querySelector('dialog[open]')&&$('exports').hidden)refresh().catch(()=>$('stamp').textContent='状态更新失败')},15000)
 $('download').onclick=async()=>{try{const fmt=$('fmt').value,a=document.createElement('a')
  a.href=URL.createObjectURL(await api('download/'+fmt));a.download=state.formats[fmt][1];a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)}catch(e){tell(e.message)}}
 $('copy').onclick=async()=>{try{const raw=$('base').value.trim();if(!/^https:\/\/[A-Za-z0-9.-]+(:[0-9]+)?\/?$/.test(raw))throw Error('请输入 HTTPS 订阅域名，不带路径')
  const link=await api('link',{format:$('fmt').value});await navigator.clipboard.writeText(new URL(raw).origin+link.path);tell('已复制，请在客户端添加订阅')}catch(e){tell(e.message)}}
 $('rotate').onclick=async()=>{if(confirm('重置后所有旧订阅链接将失效，确定继续？'))try{await api('rotate');tell('旧订阅链接已失效')}catch(e){tell(e.message)}}
-</script></html>
+</script></body></html>

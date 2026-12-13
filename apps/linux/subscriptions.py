@@ -126,11 +126,6 @@ def mobile(nodes, profiles, configs):
     add('链式代理',chain)
     add('固定落地',pinned)
     add('手动线路',primary)
-    if len(primary)>1:
-        check=dict(url='https://www.gstatic.com/generate_204',interval=300)
-        add('延迟优选',primary,'url-test',tolerance=50,**check)
-        add('故障转移',primary,'fallback',**check)
-        add('负载均衡',primary,'load-balance',strategy='consistent-hashing',**check)
     choices=['手动线路']+[g['name'] for g in groups if g['name']!='手动线路']
     add('出口',choices)
     add('国内网络',['DIRECT','出口'])

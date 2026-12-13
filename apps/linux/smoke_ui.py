@@ -1,0 +1,111 @@
+"""Run locally against synthetic, inactive lines. Never start tunnel services."""
+import tempfile, threading, subprocess,os
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+import panel
+from test_gateway import SAMPLE, ALT
+import yaml
+panel.status=lambda *args:'inactive'
+with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
+    store=panel.Store(Path(tmp)/'state',os.environ['SING_BOX'])
+    server=panel.server(store,False,18770)
+    threading.Thread(target=server.serve_forever,daemon=True).start()
+    browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM'))
+    page=browser.new_page(viewport={'width':390,'height':844})
+    errors=[]
+    page.on('pageerror',lambda e:errors.append(str(e)))
+    page.set_default_timeout(5000)
+    page.goto('http://127.0.0.1:18770')
+    act=store.act
+    for x in [SAMPLE,ALT,dict(SAMPLE,name='iwan2',listen_port=31082)]:
+        act('create',dict(x,public='203.0.113.15',listen='127.0.0.1'))
+    act('egress',dict(name='iwan0',kind='trojan',sni='example.org',host='8.8.8.8',exit_port=443,secret='test'))
+    act('pool',dict(name='iwan0',title='测试落地乙',kind='shadowsocks',method='aes-128-gcm',host='8.8.4.4',exit_port=443,secret='test'))
+    for i,t in enumerate(['主线','备用','游戏']):
+        act('labels',dict(name='iwan'+str(i),label='测试专线 '+t,landing='测试落地甲' if i==0 else ''))
+    tag=act('state',{})['lines'][0]['pool'][1]['tag']
+    act('split',dict(name='iwan0',policy={'youtube':tag,'game':'via-iwan','ai':'exit'}))
+    act('user-save',dict(uid='demo',port=35000,control=35001,paths=['iwan0','iwan1'],rules='NETWORK,udp,iwan0',final='AUTO',game='iwan0',quota=4096))
+    def resize(w):
+        page.set_viewport_size({'width':w,'height':844})
+        page.wait_for_timeout(80)
+        assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), w
+    def shot(name):
+        if 'SHOTS' in os.environ:
+            page.screenshot(path=Path(os.environ['SHOTS'])/('iwan-beta4-'+name+'.png'))
+    def click(label):page.get_by_role('button',name=label,exact=True).click()
+    resize(1280)
+    shot('login')
+    import time,base64
+    key=base64.b32encode(os.urandom(20)).decode()
+    panel.g.save(store.root/"otp.key",key)
+    page.fill("#otp",panel.g.otp(key,int(time.time()//30)))
+    page.fill('#key',store.admin)
+    page.click('#login button')
+    page.wait_for_selector('.record')
+    shot('desktop')
+    click('业务分流')
+    resize(390);shot('mobile')
+    for w in [320,375,390,650,651,768,900,901,1024,1440]:
+        resize(w)
+        for label in ['概览','设置','落地池','业务分流']:
+            click(label)
+            assert page.evaluate('document.querySelector(".record").scrollWidth<=document.querySelector(".record").clientWidth+1'), (w,label)
+    resize(390);click('编辑分流');shot('split')
+    page.select_option('#options [name=github]','exit')
+    page.click('#options .primary')
+    page.get_by_text('GitHub',exact=True).wait_for()
+    page.fill('#lineSearch','iwan1')
+    assert page.locator('.record:visible').count()==1
+    click('管理 iwan1');click('落地池');click('共享落地池')
+    page.click('#options .primary');page.get_by_text('共享自 iwan0',exact=False).wait_for()
+    click('设置');click('加密 DNS')
+    page.select_option('#options [name=dnsType]','tls')
+    page.fill('#options [name=dnsHost]','example.org')
+    shot('dns')
+    page.click('#options .primary')
+    page.wait_for_selector('#settings',state='hidden')
+    click('概览');page.get_by_text('DoT · 1.1.1.1',exact=False).wait_for()
+    page.fill('#lineSearch','')
+    page.select_option('#lineFilter','ready');page.get_by_text('未找到线路').wait_for()
+    page.select_option('#lineFilter','all')
+    click('管理 iwan0');click('落地池');click('批量导入')
+    page.fill('#importer textarea','trojan://hidden@1.1.1.1:443?sni=example.org#测试丙')
+    page.click('#importer .primary')
+    page.get_by_text('测试丙',exact=True).wait_for()
+    click('管理 iwan1');click('落地池')
+    page.get_by_text('测试丙',exact=True).wait_for()
+    page.wait_for_selector('#toast',state='hidden')
+    shot('pool')
+    page.click('#add');shot('add')
+    for field,value in dict(SAMPLE,name='iwan3',public='203.0.113.15',listen='127.0.0.1',listen_port=31083).items():
+        if field!='encrypt':
+            page.fill('#config [name='+field+']',str(value))
+    page.click('#config .primary')
+    click('管理 iwan3');click('设置');click('订阅名称')
+    page.fill('#options [name=label]','新增测试线路')
+    page.click('#options .primary')
+    page.get_by_text('新增测试线路',exact=True).wait_for()
+    page.click('#userTab')
+    shot('users')
+    click('编辑权限');shot('editor')
+    page.click('#customerForm .primary')
+    page.wait_for_selector('#customer',state='hidden')
+    page.click('#exportTab')
+    assert page.locator('#fmt option').count()==11
+    page.select_option('#fmt','mihomorules')
+    with page.expect_download() as download:page.click('#download')
+    path=Path(tmp)/'mihomo.yaml'
+    download.value.save_as(path)
+    doc=yaml.safe_load(path.read_text())
+    assert len(doc['proxies'])>=3
+    assert all(g['type']=='select' for g in doc['proxy-groups'])
+    if 'MIHOMO' in os.environ:
+        subprocess.run([os.environ['MIHOMO'],'-t','-d',os.environ['GEO_DIR'],'-f',path],check=True,timeout=15)
+    resize(1280);page.wait_for_selector('#toast',state='hidden');shot('export')
+    page.click('#toUsers');shot('users-desktop')
+    page.click('#logout');page.wait_for_selector('#welcome')
+    browser.close()
+    server.shutdown()
+    assert not errors, errors
+    print('OK')

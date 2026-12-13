@@ -120,9 +120,14 @@ def sync():
         return
     failed=False
     for name,url in json.loads(read_private(file)).items():
-        g.require(re.fullmatch('iwan[0-9]{1,4}',name),'标识错误')
+        g.require(re.fullmatch(r'iwan[0-9]{1,4}|rules:[a-z][a-z0-9_]{0,23}',name),'标识错误')
         try:
-            result=login.request('/api/sync',dict(name=name,text=fetch(url)))
+            if name.startswith('rules:'):
+                text=fetch(url['url'])
+                g.require(text.strip(),'拒绝空规则文件')
+                result=login.request('/api/user-sync',dict(uid=name[6:],epoch=url['epoch'],text=text))
+            else:
+                result=login.request('/api/sync',dict(name=name,text=fetch(url)))
             print(name,'新增或更新',result['added'])
         except Exception:
             print(name,'更新失败，请检查来源、节点格式、服务状态与容量')
@@ -140,6 +145,22 @@ def source():
         validate(url)
         sources[name]=url
     else:
+        sources.pop(name,None)
+    write(path,json.dumps(sources))
+
+
+def rules():
+    uid=input('用户标识：').strip()
+    info=login.request('/api/user-generation',dict(uid=uid))
+    name='rules:'+uid
+    path=g.ROOT/'sources.json'
+    sources=json.loads(read_private(path)) if path.exists() else {}
+    url=getpass.getpass('可信 HTTPS 规则文件，更新会重启该用户入口。留空解除来源并清除远程规则：')
+    if url:
+        validate(url)
+        sources[name]=dict(url=url,epoch=info['epoch'])
+    else:
+        login.request('/api/user-sync',dict(uid=uid,epoch=info['epoch'],text=''))
         sources.pop(name,None)
     write(path,json.dumps(sources))
 
@@ -217,7 +238,7 @@ def uninstall():
 def main():
     os.umask(0o077)
     g.require(os.geteuid()==0,'仅限管理员')
-    action=sys.argv[1] if len(sys.argv)>1 else input('login 登录 / status 状态 / source 配订阅 / sync 更新 / backup 备份 / restore 恢复 / otp 二次验证 / timer 开启定时 / off 关闭定时 / https 配置证书 / uninstall 停用卸载\n选择：').strip()
+    action=sys.argv[1] if len(sys.argv)>1 else input('login 登录 / status 状态 / source 配订阅 / rules 远程规则 / sync 更新 / backup 备份 / restore 恢复 / otp 二次验证 / timer 开启定时 / off 关闭定时 / https 配置证书 / uninstall 停用卸载\n选择：').strip()
     if action=='login':
         login.run()
     elif action=='https':
@@ -246,6 +267,8 @@ def main():
             sync()
     elif action=='restore':
         restore(Path(sys.argv[2] if len(sys.argv)>2 else input('备份路径：')))
+    elif action=='rules':
+        rules()
     elif action=='source':
         source()
     elif action=='sync':

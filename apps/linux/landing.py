@@ -11,20 +11,64 @@ def decode(text):
     return base64.b64decode(compact+'='*(-len(compact)%4),altchars=b'-_',validate=True).decode()
 
 
+def domain(name):
+    return isinstance(name,str) and len(name)<=253 and '.' in name and all(
+        re.fullmatch('[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?',part) for part in name.lower().split('.'))
+
+
+def transport(kind,path='',host='',service=''):
+    if kind in (None,'','tcp'):
+        g.require(not (path or host or service),'传输参数与 TCP 冲突')
+        return None
+    if kind=='grpc':
+        g.require(not path and not host and re.fullmatch('[A-Za-z0-9_.-]{1,128}',service),'gRPC 服务名错误')
+        return dict(type='grpc',service_name=service)
+    g.require(kind in ('ws','httpupgrade') and not service and (not host or domain(host)),'传输参数错误')
+    path=path or '/'
+    g.require(len(path)<=512 and path.startswith('/') and path.isprintable() and ' ' not in path,
+              '路径不合法')
+    out=dict(type=kind,path=path)
+    if host:
+        if kind=='ws':
+            out['headers']={'Host':host}
+        else:
+            out['host']=host
+    return out
+
+
+def vmess(body):
+    raw=json.loads(decode(body))
+    g.require(raw.get('tls')=='tls' and raw.get('type','none') in ('none','') and not raw.get('allowInsecure'),
+              'VMess 需要 TLS')
+    net=raw.get('net','tcp')
+    item=dict(kind='vmess',host=raw['add'],exit_port=raw['port'],title=raw.get('ps',''),
+              secret=raw['id'],sni=raw.get('sni') or raw.get('host',''),aid=raw.get('aid',0),
+              security=raw.get('scy') or 'auto')
+    if net=='grpc':
+        item['transport']=transport(net,service=raw.get('path',''))
+    else:
+        item['transport']=transport(net,raw.get('path',''),raw.get('host','') if net!='tcp' else '')
+    return item
+
+
 def uri(text):
     scheme,body=text.split('://',1)
+    if scheme=='vmess':
+        return vmess(body)
     if scheme=='ss' and '@' not in body:
         raw,_,label=body.partition('#')
         body=decode(raw)+'#'+label
     u=urlsplit(scheme+'://'+body)
-    q=parse_qs(u.query,strict_parsing=True)
-    g.require(not (set(q)-{'security','type','sni','allowInsecure','insecure','serverName'})
-              and all(len(v)==1 for v in q.values()) and q.get('type',['tcp'])==['tcp']
+    q=parse_qs(u.query,strict_parsing=True,keep_blank_values=True)
+    g.require(not (set(q)-{'security','type','sni','allowInsecure','insecure','serverName','host','path','serviceName','flow','encryption'})
+              and all(len(v)==1 for v in q.values()) and q.get('encryption',['none'])==['none']
               and q.get('security',['tls'])==['tls'] and u.path in ('','/'),'不支持的传输')
     for key in ('insecure','allowInsecure'):
         g.require(q.get(key,['0'])[0] in ('0','false'),'禁止跳过证书校验')
     item=dict(kind=scheme,host=u.hostname,exit_port=u.port,title=unquote(u.fragment),
               sni=q.get('sni',q.get('serverName',['']))[0],secret=unquote(u.username or ''))
+    item['transport']=transport(*(q.get(k,[''])[0] for k in ('type','path','host','serviceName')))
+    item['flow']=q.get('flow',[''])[0]
     if scheme=='ss':
         auth=unquote(u.netloc.rsplit('@',1)[0])
         if ':' not in auth:
@@ -38,24 +82,34 @@ def uri(text):
     elif scheme=='hy2':
         item['kind']='hysteria2'
     else:
-        g.require(scheme in ('vless','trojan','hysteria2'),'协议不支持')
+        g.require(scheme in ('vless','trojan','hysteria2','anytls'),'协议不支持')
     return item
 
 
 def mapped(n):
     kind=n['type']
-    g.require(kind in ('ss','shadowsocks','vless','trojan','hysteria2','tuic','socks5'),'协议不支持')
+    g.require(kind in ('ss','shadowsocks','vless','trojan','hysteria2','tuic','socks5','vmess','anytls'),'协议不支持')
     tls=n.get('tls',{})
     if isinstance(tls,bool):
         tls={'enabled':tls}
     g.require(isinstance(tls,dict) and not any(n.get(k) for k in
-              ('skip-cert-verify','flow','plugin','transport','detour','multiplex','obfs','reality-opts','ws-opts'))
+              ('skip-cert-verify','plugin','detour','multiplex','obfs','reality-opts','client-fingerprint'))
               and not any(tls.get(k) for k in ('insecure','reality','utls','ech'))
-              and n.get('network') in (None,'tcp') and n.get('udp',True) is not False,'节点参数不兼容')
-    if kind in ('vless','trojan','tuic','hysteria2'):
-        g.require(tls.get('enabled',kind!='vless') is True,'需要 TLS')
-    return dict(kind='shadowsocks' if kind=='ss' else kind,host=n['server'],
-                exit_port=n.get('server_port',n.get('port')),secret=n.get('uuid') if kind=='vless' else n['password'],
+              and n.get('udp',True) is not False,'节点参数不兼容')
+    if kind in ('vless','trojan','tuic','hysteria2','vmess','anytls'):
+        g.require(tls.get('enabled',kind not in ('vmess','vless')) is True,'需要 TLS')
+    t=n.get('transport',{})
+    net=t.get('type',n.get('network','tcp'))
+    opts=n.get(net+'-opts',{})
+    headers=t.get('headers',opts.get('headers',{}))
+    g.require(not set(headers)-{'Host','host'} and not set(t)-{'type','headers','path','host','service_name'}
+              and not set(opts)-{'path','headers','host','grpc-service-name'},'传输选项不支持')
+    trans=transport(net,t.get('path',opts.get('path','')),
+                    t.get('host') or opts.get('host') or headers.get('Host') or headers.get('host',''),
+                    t.get('service_name',opts.get('grpc-service-name','')))
+    return dict(transport=trans,flow=n.get('flow',''),aid=n.get('alter_id',n.get('alterId',0)),
+                security=n.get('security',n.get('cipher','auto')),kind='shadowsocks' if kind=='ss' else kind,host=n['server'],
+                exit_port=n.get('server_port',n.get('port')),secret=n.get('uuid') if kind in ('vless','vmess') else n['password'],
                 uuid=n.get('uuid'),user=n.get('username',''),method=n.get('cipher',n.get('method')),
                 sni=tls.get('server_name') or n.get('sni') or n.get('servername') or '',
                 title=n.get('tag',n.get('name','')))

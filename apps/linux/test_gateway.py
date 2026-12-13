@@ -26,7 +26,7 @@ class Gateway(unittest.TestCase):
         self.assertNotIn(SAMPLE['password'],doc)
         stash=yaml.safe_load(doc)
         self.assertEqual(len(stash['proxies']),2)
-        self.assertEqual(len(stash['proxy-groups']),5)
+        self.assertEqual(len(stash['proxy-groups']),2)
         self.assertEqual(len(set(n['password'] for n in stash['proxies'])),2)
         for node in stash['proxies']:
             n=node['name']

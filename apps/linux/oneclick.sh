@@ -12,7 +12,7 @@ esac
 mode=${1:-install}
 if [[ $mode == --upgrade ]]; then
   app=/usr/local/lib/iwan-gateway
-  [[ $EUID == 0 && -f "$app/login.py" && -f /etc/iwan-gateway/admin.key ]] || fail "需要已安装的 Beta 1 网关和 root 权限"
+  [[ $EUID == 0 && -f "$app/login.py" && -f /etc/iwan-gateway/admin.key ]] || fail "需要已安装的 Beta 网关和 root 权限"
   systemctl is-active --quiet iwan-panel || fail "请先确认原面板已启动"
   if ! /usr/bin/python3 -I -c 'import yaml,cryptography' 2>/dev/null || ! command -v qrencode >/dev/null; then
     umask 022
@@ -36,7 +36,7 @@ if [[ $mode == --upgrade ]]; then
   /usr/bin/python3 -IB -c 'import sys; sys.path.insert(0,"/usr/local/lib/iwan-gateway"); import login; login.state()'
   trap - EXIT
   rm -rf "$backup"
-  echo "面板升级完成。原线路未重启，请刷新管理页面。"
+  echo "面板升级完成。原线路未重启，请刷新管理页面。请在维护窗口重启原有用户入口以停用旧版自动测速，并更新客户端订阅。"
   exit 0
 fi
 if [[ $mode != --check ]]; then

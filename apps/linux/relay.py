@@ -24,38 +24,68 @@ def identity(value):
     return value
 
 
+def condition(kind,value,logical=True):
+    kind=kind.upper()
+    g.require(0<len(value)<=512 and value.isprintable(),'匹配值无效')
+    if kind in ('AND','OR','NOT') and logical:
+        parts=value.split(';')
+        g.require(len(parts)==1 if kind=='NOT' else 2<=len(parts)<=8,'条件数无效')
+        rules=[]
+        for item in parts:
+            field,arg=item.split('=',1)
+            rules.append(condition(field.strip(),arg.strip(),False))
+        return dict(type='logical',mode='or' if kind=='OR' else 'and',invert=kind=='NOT',rules=rules)
+    if kind=='DOMAIN-REGEX':
+        return dict(domain_regex=value)  # Go RE2 is checked by sing-box before commit.
+    value=value.lower()
+    if kind=='DOMAIN-KEYWORD':
+        return dict(domain_keyword=value)
+    if kind in ('DOMAIN','DOMAIN-SUFFIX'):
+        g.require(len(value)<=253 and all(re.fullmatch('[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?',s)
+                  for s in value.split('.')),'域名无效')
+        return {kind.lower().replace('-','_'):value}
+    if kind in ('IP-CIDR','IP-CIDR6','SRC-IP-CIDR'):
+        net=ipaddress.ip_network(value)
+        g.require(kind!='IP-CIDR6' or net.version==6,'IPv6 网段无效')
+        return {'source_ip_cidr' if kind=='SRC-IP-CIDR' else 'ip_cidr':str(net)}
+    if kind=='NETWORK':
+        g.require(value in ('tcp','udp'),'网络类型无效')
+        return dict(network=value)
+    if kind=='PROTOCOL':
+        g.require(value in ('http','tls','dns','quic','stun','ssh','bittorrent','ntp'),'协议无效')
+        return dict(protocol=value)
+    if kind in ('SRC-PORT','DST-PORT'):
+        return {'source_port' if kind=='SRC-PORT' else 'port':g.number(value,1,65535)}
+    if kind in ('PORT-RANGE','SRC-PORT-RANGE'):
+        start,end=value.split('-')
+        a,b=g.number(start,1,65535),g.number(end,1,65535)
+        g.require(a<=b,'端口范围错误')
+        return {'source_port_range' if kind=='SRC-PORT-RANGE' else 'port_range':f'{a}:{b}'}
+    raise ValueError('未知规则')
+
+
+def needs_sniff(rule):
+    return any(k.startswith('domain') or k=='protocol' for k in rule) or any(
+        needs_sniff(child) for child in rule.get('rules',[]))
+
+
 def route_list(text,allowed):
     """First match wins. Never accept client-provided sing-box objects."""
     rules=[]
     seen=set()
+    g.require(len(text.encode())<=65536,'规则过大')
     for line in text.splitlines():
         if not line.strip() or line.lstrip().startswith('#'):
             continue
-        kind,value,out=(s.strip() for s in line.split(','))
-        kind=kind.upper()
-        value=value.lower()
-        g.require((kind,value) not in seen and len(seen)<128,'重复规则或超过限制')
-        seen.add((kind,value))
-        if kind in ('DOMAIN','DOMAIN-SUFFIX'):
-            g.require(len(value)<=253 and all(re.fullmatch('[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?',s)
-                      for s in value.split('.')),'域名无效')
-            match={kind.lower().replace('-','_'):value}
-        elif kind=='IP-CIDR':
-            match=dict(ip_cidr=str(ipaddress.ip_network(value)))
-        elif kind=='NETWORK':
-            g.require(value in ('tcp','udp'),'网络类型无效')
-            match=dict(network=value)
-        elif kind=='DST-PORT':
-            match=dict(port=g.number(value,1,65535))
-        elif kind=='PORT-RANGE':
-            start,end=value.split('-')
-            a,b=g.number(start,1,65535),g.number(end,1,65535)
-            g.require(a<=b,'端口范围错误')
-            match=dict(port_range=f'{a}:{b}')
-        else:
-            raise ValueError('未知规则')
-        if out=='REJECT':
-            match.update(action='reject')
+        expression,out=line.rsplit(',',1)
+        kind,value=expression.split(',',1)
+        match=condition(kind.strip(),value.strip())
+        token=json.dumps(match,sort_keys=True)
+        g.require(token not in seen and len(seen)<512,'重复规则或超过限制')
+        seen.add(token)
+        out=out.strip()
+        if out in ('REJECT','REJECT-DROP'):
+            match.update(action='reject',method='drop' if out=='REJECT-DROP' else 'default')
         else:
             g.require(out in allowed,'出口未授权')
             match.update(action='route',outbound=out)
@@ -81,22 +111,18 @@ def build(data,lines,prev=None):
         outs.append(dict(type='shadowsocks',tag=name,server=addr,server_port=entry['listen_port'],
                          method=entry['method'],password=entry['password']))
     allowed=set(paths)
-    mode=data.get('mode','latency')
-    g.require(mode in ('latency','quality'),'模式无效')
+    mode='manual'
     if len(paths)>1:
-        outs.append(dict(type='urltest',tag='AUTO',outbounds=paths,
-                         url='https://www.gstatic.com/generate_204',interval='2m',
-                         tolerance=50,interrupt_exist_connections=False))
-        if mode=='quality':
-            outs[-1]=dict(type='selector',tag='AUTO',outbounds=paths,default=paths[0],
-                          interrupt_exist_connections=False)
+        outs.append(dict(type='selector',tag='AUTO',outbounds=paths,default=paths[0],
+                         interrupt_exist_connections=False))
         allowed.add('AUTO')
     final=data['final']
     game=data.get('game','')
     g.require(final in allowed and (not game or game in paths),'未授权的出口')
-    custom=route_list(data['rules'],allowed)
+    remote=prev.get('remote','') if prev else ''
+    custom=route_list(data['rules']+'\n'+remote,allowed)
     rules=[]
-    if game or any('domain' in r or 'domain_suffix' in r for r in custom):
+    if game or any(needs_sniff(r) for r in custom):
         rules.append(dict(action='sniff',timeout='300ms'))
     rules.extend(custom)
     if game:
@@ -104,7 +130,7 @@ def build(data,lines,prev=None):
     api=dict(external_controller=f'127.0.0.1:{control}',secret=secrets.token_urlsafe(32))
     cfg=dict(log=dict(disabled=True),inbounds=[incoming],outbounds=outs,
              route=dict(rules=rules,final=final),experimental=dict(clash_api=api))
-    return dict(uid=uid,node=node,mode=mode,config=cfg,control=control,paths=paths,game=game,
+    return dict(uid=uid,node=node,remote=remote,mode=mode,config=cfg,control=control,paths=paths,game=game,
                 rules=data['rules'],expires=g.number(data.get('expires',0),0,4102444800),
                 quota=g.number(data.get('quota',0),0,10**7),epoch=prev['epoch'] if prev else secrets.token_hex(8))
 
@@ -118,6 +144,24 @@ def metrics(user):
         return json.loads(metrics_path(user).read_text())
     except FileNotFoundError:
         return {}
+
+
+def track_usage(previous,current):
+    """UTC daily aggregates, including the restart boundary but no double counting."""
+    today=time.strftime('%Y-%m-%d',time.gmtime(current['time']))
+    days=dict(previous.get('days',{}))
+    delta=max(0,current['used']-previous.get('used',0))
+    days[today]=days.get(today,0)+delta
+    current['days']={key:days[key] for key in sorted(days)[-93:]}
+
+
+def totals(stats):
+    now=time.time()
+    today=time.strftime('%Y-%m-%d',time.gmtime(now))
+    week=time.strftime('%Y-%m-%d',time.gmtime(now-6*86400))
+    days=stats.get('days',{})
+    return dict(today=days.get(today,0),week=sum(n for k,n in days.items() if week<=k<=today),
+                month=sum(n for k,n in days.items() if k[:7]==today[:7]))
 
 
 def valid(user,stats):
@@ -149,106 +193,54 @@ def sample(user,base):
             c.close()
     data=read('/connections')
     proxies=read('/proxies')['proxies']
-    delays={}
-    for name in user['paths']:
-        history=proxies.get(name,{}).get('history',[])
-        if history:
-            delays[name]=history[-1]['delay']
     return dict(up=data['uploadTotal'],down=data['downloadTotal'],
                 used=base+data['uploadTotal']+data['downloadTotal'],connections=len(data.get('connections') or []),
-                delays=delays,selected=proxies.get('AUTO',{}).get('now',''),time=int(time.time()))
+                selected=proxies.get('AUTO',{}).get('now',''),time=int(time.time()))
 
 
-class Watch:
-    """Fixed HTTPS target through each authorized local SS path, never direct."""
-    def __init__(self,user):
-        self.user=user
-        self.samples={name:[] for name in user['paths']}
-        self.selected=user['paths'][0]
-        self.changed=0
-        self.report={}
+def manual_config(user):
+    """Adapt Beta 3 AUTO references without allowing a probe on service start."""
+    cfg=user['config']
+    paths=user['paths']
+    if len(paths)>1:
+        for index,out in enumerate(cfg['outbounds']):
+            if out['tag']=='AUTO':
+                cfg['outbounds'][index]=dict(type='selector',tag='AUTO',outbounds=paths,
+                    default=paths[0],interrupt_exist_connections=False)
+    return cfg
 
-    def call(self,method,path,payload=None):
-        api=self.user['config']['experimental']['clash_api']
-        c=http.client.HTTPConnection('127.0.0.1',self.user['control'],timeout=6)
-        try:
-            c.request(method,path,None if payload is None else json.dumps(payload),
-                      {'Authorization':'Bearer '+api['secret'],'Content-Type':'application/json'})
-            result=c.getresponse()
-            g.require(result.status in (200,204),'探测失败')
-            blob=result.read(16384)
-            return json.loads(blob) if blob else {}
-        finally:
-            c.close()
 
-    def probe(self,name):
-        try:
-            result=self.call('GET','/proxies/'+name+'/delay?timeout=4000&url=https%3A%2F%2Fwww.gstatic.com%2Fgenerate_204')
-            delay=result['delay']
-            return delay if isinstance(delay,int) and 0<delay<60000 else 0
-        except (OSError,ValueError,http.client.HTTPException,KeyError):
-            return 0
-
-    def update(self,values,now):
-        scores={}
-        report={}
-        for name,value in values.items():
-            history=(self.samples[name]+[value])[-12:]
-            self.samples[name]=history
-            good=[v for v in history if v]
-            avg=good[0] if good else 0
-            for v in good[1:]:
-                avg=.65*avg+.35*v
-            jitter=sum(abs(x-y) for x,y in zip(good,good[1:]))/max(1,len(good)-1)
-            misses=len(history)-len(good)
-            report[name]=dict(last=value,jitter=round(jitter),failed=misses,count=len(history),history=history)
-            if value:
-                scores[name]=avg+jitter+500*misses/len(history)
-        self.report=report
-        if not scores or self.user.get('mode')!='quality' or len(values)<2:
-            return
-        best=min(scores,key=scores.get)
-        failed_twice=self.samples[self.selected][-2:]==[0,0]
-        if best!=self.selected and (failed_twice or (now-self.changed>=180 and
-                self.selected in scores and scores[best]+30<scores[self.selected])):
-            self.call('PUT','/proxies/AUTO',{'name':best})
-            self.selected,self.changed=best,now
-
-    def run(self):
-        import concurrent.futures
-        time.sleep(3)
-        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-            while True:
-                paths=self.user['paths']
-                try:
-                    self.update(dict(zip(paths,pool.map(self.probe,paths))),time.monotonic())
-                except (OSError,ValueError,http.client.HTTPException):
-                    pass
-                time.sleep(60)
+def select(user,name):
+    g.require(len(user['paths'])>1 and name in user['paths'],'未授权的出口')
+    api=user['config']['experimental']['clash_api']
+    c=http.client.HTTPConnection('127.0.0.1',user['control'],timeout=5)
+    try:
+        c.request('PUT','/proxies/AUTO',json.dumps({'name':name}),
+                  {'Authorization':'Bearer '+api['secret'],'Content-Type':'application/json'})
+        res=c.getresponse()
+        g.require(res.status in (200,204),'切换失败')
+    finally:
+        c.close()
 
 
 def supervise(user,binary):
     path=metrics_path(user)
-    base=metrics(user).get('used',0)
+    initial=metrics(user)
+    base=initial.get('used',0)
     if not valid(user,dict(used=base)):
         return
     with tempfile.TemporaryDirectory() as d:
         cfg=Path(d)/'config.json'
-        g.save(cfg,json.dumps(user['config']))
+        g.save(cfg,json.dumps(manual_config(user)))
         p=subprocess.Popen([binary,'run','-c',str(cfg)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         signal.signal(signal.SIGTERM,lambda *_:sys.exit(0))
         try:
-            import threading
-            watch=Watch(user)
-            if user.get('mode')=='quality':
-                threading.Thread(target=watch.run,daemon=True).start()
             previous=None
             failures=0
             while p.poll() is None:
                 time.sleep(2)
                 try:
                     current=sample(user,base)
-                    current["health"]=watch.report
                 except (OSError,http.client.HTTPException,ValueError,KeyError):
                     failures+=1
                     if failures>=3 or not valid(user,dict(used=base)):
@@ -258,6 +250,7 @@ def supervise(user,binary):
                 if previous and current['time']>previous['time']:
                     for name in ('up','down'):
                         current[name+'Rate']=round((current[name]-previous[name])/(current['time']-previous['time']))
+                track_usage(previous or initial,current)
                 previous=current
                 tmp=path.with_suffix('.tmp')
                 tmp.write_text(json.dumps(current))

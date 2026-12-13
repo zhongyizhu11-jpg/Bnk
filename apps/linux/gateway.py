@@ -91,12 +91,6 @@ def stash(nodes):
     # JSON flow values are also valid YAML.
     tags = [n['name'] for n in nodes]
     groups = [dict(name='手动线路',type='select',proxies=tags)]
-    if len(tags)>1:
-        for kind,label in [('url-test','延迟优选'),('fallback','故障转移')]:
-            groups.append({'name':label,'type':kind,'proxies':tags,
-                           'url':'https://www.gstatic.com/generate_204','interval':300})
-        groups[1]['tolerance']=50
-        groups.append({'name':'负载均衡','type':'load-balance','strategy':'consistent-hashing','proxies':tags})
     groups.insert(0,dict(name='出口',type='select',proxies=[g['name'] for g in groups]))
     obj = {'mode':'rule','proxies':nodes,'proxy-groups':groups,'rules':['MATCH,出口']}
     return ''.join(f'{k}: '+json.dumps(v,ensure_ascii=False)+'\n' for k,v in obj.items())
