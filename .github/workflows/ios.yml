@@ -13,13 +13,32 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           submodules: true
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version: stable
           cache: false
       - run: python3 -B Signing/test.py
+      - name: Select Xcode
+        run: |
+          for v in 26.4 26.3 26.2; do
+            if [ -d "/Applications/Xcode_$v.app" ]; then
+              echo "DEVELOPER_DIR=/Applications/Xcode_$v.app/Contents/Developer" >> "$GITHUB_ENV"
+              break
+            fi
+          done
+      - uses: actions/cache/restore@v5
+        id: libbox
+        with:
+          path: Libbox.xcframework
+          key: ios-f2f39e661e5cdc0afa08e5b5a35a2b8a0b736798-v1
+      - run: bash build-ios.sh --core
+      - uses: actions/cache/save@v5
+        if: steps.libbox.outputs.cache-hit != 'true'
+        with:
+          path: Libbox.xcframework
+          key: ios-f2f39e661e5cdc0afa08e5b5a35a2b8a0b736798-v1
       - run: bash build-ios.sh --check
