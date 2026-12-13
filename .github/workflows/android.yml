@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 jobs:
-  arm64:
+  universal:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -38,7 +38,7 @@ jobs:
         id: aar
         with:
           path: sing-box-for-android/app/libs/libbox.aar
-          key: android-arm64-54ed58499d7063136ed52dabf87d179d252425d0-v1
+          key: android-dual-54ed58499d7063136ed52dabf87d179d252425d0-v1
       - name: Compile upstream libbox
         if: steps.aar.outputs.cache-hit != 'true'
         working-directory: sing-box
@@ -46,22 +46,23 @@ jobs:
           go install github.com/sagernet/gomobile/cmd/gomobile@v0.1.8
           go install github.com/sagernet/gomobile/cmd/gobind@v0.1.8
           mkdir -p ../sing-box-for-android/app/libs
-          go run ./cmd/internal/build_libbox -target android -platform android/arm64
+          go run ./cmd/internal/build_libbox -target android -platform android/arm64,android/amd64
       - uses: actions/cache/save@v5
         if: steps.aar.outputs.cache-hit != 'true'
         with:
           path: sing-box-for-android/app/libs/libbox.aar
-          key: android-arm64-54ed58499d7063136ed52dabf87d179d252425d0-v1
-      - name: Build arm64 without signing material
+          key: android-dual-54ed58499d7063136ed52dabf87d179d252425d0-v1
+      - name: Build arm64 and x86_64 without signing material
         working-directory: sing-box-for-android
         run: |
           python3 ../apps/android/prepare.py
           ./gradlew --info --no-daemon --max-workers=3 :app:assembleOtherRelease
           apk=$(find app/build/outputs/apk/other/release -name '*.apk' -print -quit)
           unzip -Z1 "$apk" | grep '^lib/arm64-v8a/libbox.so$'
+          unzip -Z1 "$apk" | grep '^lib/x86_64/libbox.so$'
           cp "$apk" ../iwan-android-unsigned.apk
       - uses: actions/upload-artifact@v6
         with:
-          name: android-arm64-unsigned
+          name: android-universal-unsigned
           path: iwan-android-unsigned.apk
           if-no-files-found: error

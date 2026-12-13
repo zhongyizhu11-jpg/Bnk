@@ -9,10 +9,11 @@ def change(file, before, after):
     file.write_text(text.replace(before,after))
 
 change('app/build.gradle','applicationId "io.nekohasekai.sfa"','applicationId "io.github.zhongyizhu11.bnk"')
+change('app/build.gradle','minSdk 21','minSdk 21\n        ndk { abiFilters "arm64-v8a", "x86_64" }')
 change('app/build.gradle','versionName getVersionProps("VERSION_NAME")','versionName "0.4.0-beta.6"')
 change('app/build.gradle','            signingConfig signingConfigs.release\n            vcsInfo','            vcsInfo')
-change('app/build.gradle','include "armeabi-v7a", "arm64-v8a", "x86", "x86_64"','include "arm64-v8a"')
-change('app/build.gradle','universalApk true','universalApk false')
+change('app/build.gradle','include "armeabi-v7a", "arm64-v8a", "x86", "x86_64"','include "arm64-v8a", "x86_64"')
+change('app/build.gradle','enable true\n            universalApk true','enable false\n            universalApk true')
 change('app/src/main/AndroidManifest.xml','android:allowBackup="true"','android:allowBackup="false"')
 res=Path('app/src/main/res')
 change(res/'values/strings.xml','>sing-box</string>','>iWAN Mobile</string>')
