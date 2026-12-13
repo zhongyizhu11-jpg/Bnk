@@ -111,9 +111,11 @@ def build(data,lines,prev=None):
         outs.append(dict(type='shadowsocks',tag=name,server=addr,server_port=entry['listen_port'],
                          method=entry['method'],password=entry['password']))
     allowed=set(paths)
-    mode='manual'
+    mode='standby' if data.get('mode')=='standby' else 'manual'
+    primary=data.get('primary',paths[0]) if mode=='standby' else paths[0]
+    g.require(primary in paths and (mode=='manual' or len(paths)>1),'主备线路错误')
     if len(paths)>1:
-        outs.append(dict(type='selector',tag='AUTO',outbounds=paths,default=paths[0],
+        outs.append(dict(type='selector',tag='AUTO',outbounds=paths,default=primary,
                          interrupt_exist_connections=False))
         allowed.add('AUTO')
     final=data['final']
@@ -121,6 +123,8 @@ def build(data,lines,prev=None):
     g.require(final in allowed and (not game or game in paths),'未授权的出口')
     remote=prev.get('remote','') if prev else ''
     custom=route_list(data['rules']+'\n'+remote,allowed)
+    if mode=='standby':
+        g.require(final=='AUTO' or any(r.get('outbound')=='AUTO' for r in custom),'没有规则使用主备组')
     allow=data.get('allow','').strip()
     rules=[]
     if allow:
@@ -135,7 +139,7 @@ def build(data,lines,prev=None):
     api=dict(external_controller=f'127.0.0.1:{control}',secret=secrets.token_urlsafe(32))
     cfg=dict(log=dict(disabled=True),inbounds=[incoming],outbounds=outs,
              route=dict(rules=rules,final=final),experimental=dict(clash_api=api))
-    return dict(uid=uid,node=node,allow=allow,remote=remote,mode=mode,config=cfg,control=control,paths=paths,game=game,
+    return dict(uid=uid,node=node,allow=allow,remote=remote,mode=mode,primary=primary,config=cfg,control=control,paths=paths,game=game,
                 rules=data['rules'],expires=g.number(data.get('expires',0),0,4102444800),
                 quota=g.number(data.get('quota',0),0,10**7),epoch=prev['epoch'] if prev else secrets.token_hex(8))
 
@@ -202,14 +206,18 @@ def sessions(user):
     # Active samples are returned only to the authenticated administrator, never persisted.
     records=control(user,'GET','/connections').get('connections') or []
     rows=[]
+    counts={}
+    for item in records:
+        chain=' → '.join(item.get('chains') or []) or '未标记'
+        counts[chain]=counts.get(chain,0)+1
     for item in records[:512]:
         m=item['metadata']
-        rows.append(dict(id=item['id'],network=m['network'],host=m.get('host',''),
+        rows.append(dict(id=item['id'],network=m['network'],inbound=m.get('type',''),host=m.get('host',''),
                          src=m.get('sourceIP') or '',sport=m.get('sourcePort',''),
                          dst=m.get('destinationIP') or '',port=m.get('destinationPort',''),
                          up=item['upload'],down=item['download'],start=item['start'],
                          chain=item.get('chains') or [],rule=item.get('rule','')[:300]))
-    return dict(total=len(records),rows=rows)
+    return dict(total=len(records),rows=rows,counts=counts)
 
 
 def close_sessions(user,identifier):
@@ -230,25 +238,77 @@ def manual_config(user):
     """Adapt Beta 3 AUTO references without allowing a probe on service start."""
     cfg=user['config']
     paths=user['paths']
+    primary=user['primary'] if user.get('mode')=='standby' else paths[0]
     if len(paths)>1:
         for index,out in enumerate(cfg['outbounds']):
             if out['tag']=='AUTO':
                 cfg['outbounds'][index]=dict(type='selector',tag='AUTO',outbounds=paths,
-                    default=paths[0],interrupt_exist_connections=False)
+                    default=primary,interrupt_exist_connections=False)
     return cfg
 
 
 def select(user,name):
     g.require(len(user['paths'])>1 and name in user['paths'],'未授权的出口')
+    choose(user,'AUTO',name)
+
+
+def choose(user,group,name):
+    g.require(re.fullmatch('AUTO|live-[a-z-]+',group),'无效选择器')
     api=user['config']['experimental']['clash_api']
     c=http.client.HTTPConnection('127.0.0.1',user['control'],timeout=5)
     try:
-        c.request('PUT','/proxies/AUTO',json.dumps({'name':name}),
+        c.request('PUT','/proxies/'+group,json.dumps({'name':name}),
                   {'Authorization':'Bearer '+api['secret'],'Content-Type':'application/json'})
         res=c.getresponse()
         g.require(res.status in (200,204),'切换失败')
     finally:
         c.close()
+
+
+def local_interface(name):
+    """Read only local Linux interface flags/address. No packets, DNS or latency tests."""
+    import fcntl
+    import socket
+    import struct
+    g.require(re.fullmatch('iwan[0-9]{1,4}',name),'未知接口')
+    request=struct.pack('256s',name.encode())
+    try:
+        with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
+            flags=struct.unpack_from('H',fcntl.ioctl(sock,0x8913,request),16)[0]  # SIOCGIFFLAGS
+            if flags & 0x11 != 0x11:  # IFF_UP and IFF_POINTOPOINT
+                return False
+            ip=ipaddress.ip_address(fcntl.ioctl(sock,0x8915,request)[20:24])  # SIOCGIFADDR
+            return not (ip.is_unspecified or ip.is_loopback or ip.is_link_local)
+    except OSError:
+        return False
+
+
+class Standby:
+    """Fail over AUTO after two misses. Prefer higher priority only after 30s of stability."""
+    def __init__(self,user):
+        self.user=user
+        self.order=[user['primary']]+[p for p in user['paths'] if p!=user['primary']]
+        self.since={}
+        self.misses=0
+        self.last=None
+
+    def step(self,stats):
+        now=time.monotonic()
+        self.since={path:self.since.get(path,now) for path in self.order if local_interface(path)}
+        current=stats['selected']
+        g.require(current in self.order,'当前线路不可用')
+        if self.last!=current:
+            self.misses=0
+            self.last=current
+        self.misses=0 if current in self.since else self.misses+1
+        stats['available']=list(self.since)
+        for candidate,started in self.since.items():
+            if candidate==current:
+                break
+            if self.misses>=2 or (not self.misses and now-started>=30):
+                select(self.user,candidate)
+                stats['selected']=candidate
+                break
 
 
 def supervise(user,binary):
@@ -264,11 +324,14 @@ def supervise(user,binary):
         signal.signal(signal.SIGTERM,lambda *_:sys.exit(0))
         try:
             previous=None
+            standby=Standby(user) if user.get('mode')=='standby' else None
             failures=0
             while p.poll() is None:
                 time.sleep(2)
                 try:
                     current=sample(user,base)
+                    if standby:
+                        standby.step(current)
                 except (OSError,http.client.HTTPException,ValueError,KeyError):
                     failures+=1
                     if failures>=3 or not valid(user,dict(used=base)):

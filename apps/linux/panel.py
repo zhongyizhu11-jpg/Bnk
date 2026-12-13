@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import socket
 import socketserver
 import subprocess
 import sys
@@ -263,6 +264,85 @@ def split(cfg,choices,custom=''):
         rules.append(dict(inbound='phone',network='udp',action='route',outbound=choices['udp']))
 
 
+def control_port(cfg):
+    api=cfg.get('experimental',{}).get('clash_api')
+    if not api:
+        return None
+    match=re.fullmatch(r'127\.0\.0\.1:([0-9]{1,5})',api['external_controller'])
+    g.require(match and len(api['secret'])>=32,'控制器必须使用本机地址和独立密钥')
+    return g.number(match[1],1024,65535)
+
+
+def compile_live(cfg):
+    """Only wrap route targets on the main inbound. Leave guards, custom rules and pins intact."""
+    if not control_port(cfg) or not landings(cfg):
+        return cfg
+    targets=[*landings(cfg),'via-iwan']
+    if any(o['tag']=='best' for o in cfg['outbounds']):
+        targets.append('best')
+    def wrap(rule,key):
+        tag='live-'+key
+        cfg['outbounds'].append(dict(type='selector',tag=tag,outbounds=targets,
+                                     default=rule['outbound'],interrupt_exist_connections=False))
+        rule['outbound']=tag
+    rules=cfg['route']['rules']
+    udp=False
+    for rule in rules:
+        if rule.get('inbound')!='phone' or rule['action']!='route':
+            continue
+        if rule.get('network')=='udp':
+            wrap(rule,'udp')
+            udp=True
+        else:
+            for category,domains in CATEGORIES.items():
+                if rule.get('domain_suffix')==domains:
+                    wrap(rule,category)
+                    break
+    for net in (['tcp'] if udp else ['tcp','udp']):
+        rule=dict(inbound='phone',network=net,action='route',outbound=cfg['route']['final'])
+        wrap(rule,'default-'+net)
+        rules.append(rule)
+    return cfg
+
+
+def canonical(cfg):
+    """Recover the saved policy before every edit, never persist a transient selection."""
+    groups={x['tag']:x['default'] for x in cfg['outbounds'] if x['tag'].startswith('live-')}
+    if groups:
+        cfg['outbounds']=[x for x in cfg['outbounds'] if x['tag'] not in groups]
+        rules=cfg['route']['rules']
+        rules[:]=[r for r in rules if r.get('outbound') not in ('live-default-tcp','live-default-udp')]
+        for r in rules:
+            if r.get('outbound') in groups:
+                r['outbound']=groups[r['outbound']]
+    return cfg
+
+
+def live_action(cfg,op,data):
+    port=control_port(cfg)
+    g.require(port,'未开启实时管理')
+    core=dict(config=cfg,control=port)
+    if op=='line-connections':
+        return relay.sessions(core)
+    if op=='line-close':
+        relay.close_sessions(core,data['id'])
+        return {}
+    groups={x['tag']:x for x in cfg['outbounds'] if x['tag'].startswith('live-') and x['type']=='selector'}
+    if op=='line-switch':
+        key=data['group']
+        g.require(key in groups and data['target'] in groups[key]['outbounds'],'未授权的出口')
+        relay.choose(core,key,data['target'])
+    proxies=relay.control(core,'GET','/proxies')['proxies']
+    result=[]
+    for tag,out in groups.items():
+        current=proxies[tag]['now']
+        g.require(current in out['outbounds'],'核心与配置不一致')
+        result.append(dict(group=tag,current=current,default=out['default'],targets=out['outbounds']))
+    if op=='line-switch':
+        g.require(proxies[key]['now']==data['target'],'切换未生效')
+    return dict(groups=result)
+
+
 def dedicated(cfg,port=None,password=None):
     """Attach a separately authenticated inbound after shared DNS and IP guards."""
     cfg['inbounds']=[x for x in cfg['inbounds'] if x['tag']!='dedicated']
@@ -395,6 +475,29 @@ class Store:
         return json.loads(path.read_text()) if path.exists() else {}
 
     def config(self,name):
+        return canonical(self.deployed(name))
+
+    def free_control_port(self,nodes,requested):
+        used={18770,18771}
+        for user in self.users().values():
+            used.update((user['control'],user['node']['port']))
+        for node in nodes:
+            cfg=self.deployed(node['name'])
+            used.add(control_port(cfg))
+            used.update(i['listen_port'] for i in cfg['inbounds'])
+        port=0 if requested=='auto' else g.number(requested,1024,65535)
+        for _ in range(32):
+            with socket.socket() as probe:
+                try:
+                    probe.bind(('127.0.0.1',port))
+                except OSError as exc:
+                    raise ValueError('本机控制端口不可用') from exc
+                candidate=probe.getsockname()[1]
+                if port or candidate not in used:
+                    return candidate
+        raise ValueError('未找到可用端口，请手动指定')
+
+    def deployed(self,name):
         g.require(re.fullmatch('iwan[0-9]{1,4}',name),'网卡名错误')
         return json.loads((self.root/(name+'.json')).read_text())
 
@@ -405,7 +508,8 @@ class Store:
         name=node['name']
         fields=dict(s.split('=',1) for s in (self.root/(name+'.conf')).read_text().splitlines() if '=' in s)
         data={k:fields[k] for k in ('port','server','mtu','encrypt','srlinks')}
-        cfg=json.loads((self.root/(name+'.json')).read_text())
+        cfg=self.config(name)
+        data['control_port']=control_port(cfg)
         data.update(self.profiles().get(name,{}))
         data.pop('managed',None)
         data['extra_port']=listener(cfg,'dedicated').get('listen_port','')
@@ -430,7 +534,8 @@ class Store:
     def user_state(self,user):
         stats=relay.metrics(user)
         return dict({k:user[k] for k in ('uid','control','paths','game','rules','quota','expires')},
-                    allow=user.get('allow',''),mode='manual',port=user['node']['port'],final=user['config']['route']['final'],
+                    allow=user.get('allow',''),mode='standby' if user.get('mode')=='standby' else 'manual',
+                    primary=user.get('primary',user['paths'][0]),port=user['node']['port'],final=user['config']['route']['final'],
                     remote_count=sum(1 for x in user.get('remote','').splitlines() if x.strip() and not x.lstrip().startswith('#')),
                     selectable=any(r.get('outbound')=='AUTO' for r in user['config']['route']['rules'])
                                or user['config']['route']['final']=='AUTO',
@@ -466,6 +571,7 @@ class Store:
                 cfg=self.config(node['name'])
                 sources[node['name']]={'node':node,'inbound':cfg['inbounds'][0]}
                 ports.update(x['listen_port'] for x in cfg['inbounds'])
+                ports.add(control_port(cfg))
             for k,u in users.items():
                 if k!=uid:
                     ports.update([u['node']['port'],u['control']])
@@ -506,6 +612,7 @@ class Store:
                 return {}
             return relay.sessions(user)
         if op=='user-select':
+            g.require(user.get('mode')!='standby','主备模式不接受手动选择')
             g.require(status(uid,'user')=='active','用户未启用')
             relay.select(user,data['path'])
             return {}
@@ -544,6 +651,9 @@ class Store:
         name=data['name']
         g.require(re.fullmatch('iwan[0-9]{1,4}',name),'网卡名错误')
         old=next((n for n in nodes if n['name']==name),None)
+        if op in ('line-connections','line-close','line-groups','line-switch'):
+            g.require(old and status(name,'proxy')=='active','线路未运行')
+            return live_action(self.deployed(name),op,data)
         profiles=self.profiles()
         followers=[n['name'] for n in nodes if profiles.get(n['name'],{}).get('follow')==name]
         following=profiles.get(name,{}).get('follow')
@@ -570,7 +680,7 @@ class Store:
             for kind in order:
                 g.require(service(name,kind,op).returncode==0,'服务操作失败，请检查 systemd 状态')
             return {}
-        g.require(op in ('create','edit','delete','rekey','account','egress','dedicated','split','pool','pin','import','share','sync','follow','dns'),'未知操作')
+        g.require(op in ('create','edit','delete','rekey','account','egress','dedicated','split','pool','pin','import','share','sync','follow','dns','monitor'),'未知操作')
         g.require((old is None)==(op=='create'),'线路不存在或重名')
         restarts=[]
         if op=='sync':
@@ -592,6 +702,15 @@ class Store:
             nodes.remove(old)
             profiles.pop(name,None)
             changes={cf:None,jf:None,'profiles.json':json.dumps(profiles)}
+        elif op=='monitor':
+            cfg=self.config(name)
+            if data['control_port']=='':
+                cfg.pop('experimental',None)
+            else:
+                port=self.free_control_port(nodes,data['control_port'])
+                api=dict(external_controller=f'127.0.0.1:{port}',secret=secrets.token_urlsafe(32))
+                cfg['experimental']=dict(clash_api=api)
+            changes={jf:json.dumps(cfg,indent=2)}
         elif op=='dns':
             cfg=self.config(name)
             cfg['dns']=dns_config(data['resolver'],name)
@@ -695,7 +814,7 @@ class Store:
             fields.update(name=name,username=data['username'],password=data['password'])
             changes={cf:g.line(fields)}
         elif op=='egress':
-            cfg=json.loads((self.root/jf).read_text())
+            cfg=self.config(name)
             out=make_exit(data)
             if not out:
                 g.require(len(landings(cfg))<=1,'请先删除附加落地')
@@ -711,7 +830,7 @@ class Store:
             stored['managed']={k:v for k,v in stored.get('managed',{}).items() if v!='exit'}
             changes={jf:json.dumps(cfg,indent=2)}
         elif op=='rekey':
-            cfg=json.loads((self.root/jf).read_text())
+            cfg=self.config(name)
             for extra in cfg['inbounds'][1:]:
                 extra['password']=secrets.token_urlsafe(32)
             cfg['inbounds'][0]['password']=old['password']=secrets.token_urlsafe(32)
@@ -742,9 +861,11 @@ class Store:
             for item in nodes:
                 if item==node and not old:
                     continue
-                saved=json.loads((self.root/(item['name']+'.json')).read_text())
+                saved=self.config(item['name'])
                 if item==node:
                     cfg['dns']=saved['dns']
+                    if control_port(saved):
+                        cfg['experimental']=saved['experimental']
                 if saved['route']['final']=='exit':
                     pool=landings(saved)
                     g.require(all(remote_host(out)!=public for out in pool.values()),'本机地址与已有落地冲突')
@@ -778,6 +899,10 @@ class Store:
                 used.update((u['control'],u['node']['port']))
             for item in nodes:
                 current=cfg if item['name']==name else self.config(item['name'])
+                management=control_port(current)
+                if management:
+                    g.require(management not in used,'控制端口冲突')
+                    used.add(management)
                 for peer in current.get('endpoints',[]):
                     g.require(peer['private_key'] not in wg_keys,'每条 WireGuard 落地应使用独立密钥')
                     wg_keys.add(peer['private_key'])
@@ -788,8 +913,10 @@ class Store:
             with tempfile.TemporaryDirectory(dir=self.root) as d:
                 for file,content in changes.items():
                     if file.endswith('.json') and file.startswith('iwan'):
+                        compiled=compile_live(json.loads(content))
+                        changes[file]=json.dumps(compiled,indent=2)
                         tmp=Path(d)/file
-                        g.save(tmp,content)
+                        g.save(tmp,changes[file])
                         g.check_config(self.binary,tmp)
         changes.update({'nodes.json':json.dumps(nodes),'Stash.yaml':g.stash(nodes) if nodes else None})
         if restarts:

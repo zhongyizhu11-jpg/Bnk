@@ -123,7 +123,17 @@ input[type=checkbox]{width:17px;height:17px;min-height:0;accent-color:var(--viol
 dialog{color:inherit;width:min(620px,94vw);max-height:90dvh;overscroll-behavior:contain;border:0;padding:0;box-shadow:0 22px 55px #10193630}
 dialog::backdrop{background:#12193273;backdrop-filter:blur(3px)}
 body:has(dialog[open]){overflow:hidden}
-#sessions{padding:22px}#flows .grow{min-width:0}#flows .item{flex-wrap:nowrap}#flows small{overflow-wrap:anywhere}
+#sessions,#switches{padding:22px}
+#sessions>.flex:first-child,#switches>.flex:first-child{position:sticky;top:0;background:white;z-index:2;box-shadow:0 -20px 0 8px white}
+#liveGrid label{background:var(--bg);padding:12px;border-radius:12px;overflow-wrap:anywhere}
+#liveGrid small{display:block;margin-top:6px;font-size:12px}
+#liveGrid .changed{color:var(--violet)}
+#flowCounts{margin-bottom:12px;gap:6px}#flowCounts span{font-size:12px;overflow-wrap:anywhere;background:var(--soft);color:var(--violet);border-radius:6px;padding:4px 8px}
+#liveNote{color:var(--violet)}
+#flowSearch{width:100%}
+#sessions .search{flex:1}
+@media(max-width:650px){#sessions,#switches{padding:18px 16px calc(20px + env(safe-area-inset-bottom))}}
+#flows .grow{min-width:0}#flows .item{flex-wrap:nowrap}#flows small{overflow-wrap:anywhere}
 dialog form,#distribution{padding:0 25px 23px}
 #distribution{padding-top:22px}
 #distribution label{margin-top:14px}
@@ -194,7 +204,7 @@ dialog form,#distribution{padding:0 18px calc(19px + env(safe-area-inset-bottom)
 <div class="navLabel">控制台</div>
 <nav><button class="active" id="routesTab" data-icon="route">线路管理</button><button id="userTab" data-icon="users">用户与调度</button><button id="exportTab" data-icon="feed">客户端与订阅</button></nav>
 <svg class="art" viewBox="0 0 360 230"><use href="#orbit"/></svg>
-<div class="foot"><small>Linux Gateway · Beta 4</small><button id="logout" data-icon="logout" hidden>退出管理</button></div>
+<div class="foot"><small>Linux Gateway · Beta 5</small><button id="logout" data-icon="logout" hidden>退出管理</button></div>
 </aside>
 <div class="canvas">
 <div class="topline"><span class="local" data-icon="lock">本机管理</span><span id="stamp"></span></div>
@@ -221,9 +231,15 @@ dialog form,#distribution{padding:0 18px calc(19px + env(safe-area-inset-bottom)
 <div id="guide" hidden class="card"><h3>手机策略组</h3><p>游戏默认固定首条主线路，国内网络默认直连，其他业务跟随出口。固定端口只走对应落地。</p></div>
 <div class="card"><h3>密钥安全</h3><p>文件和链接含访问凭据。重置后旧链接失效，已下载的节点仍需单独换密钥。</p><button id="rotate" class="red">重置所有订阅链接</button></div>
 </div></div></section></div></div></main>
+<dialog id="switches">
+<div class="flex"><h2 id="switchTitle"></h2><button class="push" onclick="$('switches').close()">关闭</button></div>
+<p>更改立即作用于新连接。已有连接继续使用原出口。核心重启或重连后恢复启动值。固定端口和自定义规则保持不变。</p>
+<div id="liveGrid" class="grid"></div>
+<p id="liveNote" role="status"></p><div class="flex"><button id="liveReload" data-icon="refresh">刷新</button><button id="liveFlows" class="primary" data-icon="pulse">查看实时连接</button></div>
+</dialog>
 <dialog id="sessions">
 <div class="flex"><h2 id="sessionTitle"></h2><button class="push" onclick="$('sessions').close()">关闭</button></div>
-<p>每 4 秒读取个人入口的活动连接。只展示该入口可见的选线信息，后续落地由各线路决定。</p>
+<p id="flowHint"></p><div class="flex" id="flowCounts"></div>
 <div class="toolbar"><label class="search" data-icon="search"><input type="search" id="flowSearch" aria-label="搜索连接" placeholder="地址、端口、规则或线路"></label><select id="flowNetwork" aria-label="筛选协议"><option value="">全部协议</option><option value="tcp">TCP</option><option value="udp">UDP</option></select></div>
 <div class="flex"><label class="flex"><input type="checkbox" id="flowPrivate" checked>隐藏地址与规则</label><button class="push red" id="closeFlows">全部断开</button></div>
 <p id="flowCount" class="muted"></p><div id="flows"></div></dialog>
@@ -245,8 +261,13 @@ dialog form,#distribution{padding:0 18px calc(19px + env(safe-area-inset-bottom)
 <small>留空不限制来源。地址限制依赖网关看到的来源，同一 NAT 下的设备可能共用 IP。</small>
 <p>授权线路</p><div id="choices" class="flex"></div><p class="muted">第一条勾选线路决定入口地址，请先在防火墙限制 SS 端口来源。统计端口只监听回环。</p>
 <div class="grid"><label>默认调度<select name="final"></select></label><label>游戏域名固定线路<select name="game"></select></label></div>
+<fieldset id="failoverFields">
+<div class="grid"><label>多线组策略<select name="mode"><option value="manual">手动选择</option><option value="standby">接口主备切换</option></select></label>
+<label>优先线路<select name="primary"></select></label></div>
+<small id="standbyNote">主备模式仅作用于 AUTO 组。每约 2 秒读取本机隧道接口，连续两次未就绪才切换，优先接口稳定 30 秒后切回。不探测公网、代理进程或游戏服务器。</small>
+</fieldset>
 <label>自定义规则（依次匹配本地规则、远程规则、游戏域名、默认调度）<textarea rows="5" name="rules" placeholder="DOMAIN-SUFFIX,example.org,iwan0&#10;DST-PORT,443,AUTO&#10;NETWORK,udp,REJECT"></textarea></label>
-<small>支持域名、关键词、正则、源和目标网段、端口、协议和 AND / OR / NOT。示例 AND,NETWORK=udp;DST-PORT=443,iwan0。目标为授权线路、AUTO（手动切换组，重启默认首条）或 REJECT。</small>
+<small>支持域名、关键词、正则、源和目标网段、端口、协议和 AND / OR / NOT。示例 AND,NETWORK=udp;DST-PORT=443,iwan0。目标为授权线路、AUTO（多线组）或 REJECT。</small>
 <p class="notice" id="userError" hidden></p><button class="primary">保存 · 暂不启动</button></form></dialog>
 <dialog id="distribution"><h2>用户订阅</h2><label>独立 HTTPS 订阅域名<input id="domain" placeholder="https://sub.example.com"></label><label>格式<select id="userfmt"></select></label>
 <p class="muted">二维码含个人访问密钥，请勿公开。需要配置 HTTPS 反向代理。</p><div class="flex"><button id="userCopy">复制链接</button><button id="qr">显示二维码</button><button onclick="$('distribution').close()">关闭</button></div>
@@ -292,6 +313,9 @@ dialog form,#distribution{padding:0 18px calc(19px + env(safe-area-inset-bottom)
 <label>派网账号<input name="username" required></label>
 <label>派网密码<input name="password" type="password" autocomplete="new-password" required></label>
 </fieldset>
+<fieldset id="monitorFields" class="grid">
+<label>实时管理<select id="monitorMode"><option value="">关闭</option><option value="auto">开启 · 自动分配端口</option><option value="manual">开启 · 指定端口</option></select></label>
+<label>本机控制端口<input name="control_port" type="number" min="1024" max="65535" required placeholder="填写未被占用的端口"></label></fieldset>
 <fieldset id="dnsFields" class="grid">
 <label>加密协议<select name="dnsType"><option value="https">DoH · HTTPS</option><option value="tls">DoT · TLS</option><option value="quic">DoQ · QUIC</option></select></label>
 <label>公网 IP<input name="dnsIP" required></label>
@@ -397,9 +421,9 @@ function targets(line){
 function options(line,op,item){
  const form=$('options')
  form.reset()
- const titles={dns:'加密 DNS',follow:line.follow?'解除共享':'共享落地池',pool:item?'更换附加落地':'添加落地',pin:'固定落地 · '+(item?.title||''),split:'VPS 分流',account:'更换专线账号',egress:'设置落地',labels:'订阅名称',dedicated:'增加专线直出'}
+ const titles={monitor:'实时管理',dns:'加密 DNS',follow:line.follow?'解除共享':'共享落地池',pool:item?'更换附加落地':'添加落地',pin:'固定落地 · '+(item?.title||''),split:'VPS 分流',account:'更换专线账号',egress:'设置落地',labels:'订阅名称',dedicated:'增加专线直出'}
  $('heading').textContent=titles[op]+' · '+line.name
- for(const k of ['account','labels','dedicated','split','pin','pool','dns','follow'])toggle($(k+'Fields'),op!==k)
+ for(const k of ['account','labels','dedicated','split','pin','pool','dns','follow','monitor'])toggle($(k+'Fields'),op!==k)
  $('splitFields').hidden=op!=='split'||!line.pool.length
  for(const key of Object.keys(services)){
  const sel=form.elements.namedItem(key)
@@ -408,6 +432,11 @@ function options(line,op,item){
  }
  toggle($('customFields'),op!=='split')
  const f=form.elements,r=line.resolver
+ f.control_port.value=line.control_port||''
+ const monitor=$('monitorMode')
+ monitor.value=line.control_port?'manual':''
+ monitor.onchange=()=>{f.control_port.parentElement.hidden=f.control_port.disabled=monitor.value!=='manual'}
+ monitor.onchange()
  if(op==='split'){
  const destinations=targets(line).filter(([key])=>key&&key!=='best')
  destinations.push(['REJECT','拒绝'],['REJECT-DROP','丢弃'])
@@ -438,6 +467,7 @@ function options(line,op,item){
  const protocol=op==='pool'?(item?.kind||'shadowsocks'):line.egress
  $('kind').value=op==='egress'&&!line.pool.length?'shadowsocks':['direct','trojan','wireguard','shadowsocks','vless'].includes(protocol)?protocol:'shadowsocks';$('kind').onchange()
  $('instructions').textContent={
+ monitor:'启用后可查看本线路实时连接，有落地时可在线切换出口。控制器使用随机密钥，仅监听 127.0.0.1。请勿开放或反向代理该端口。',
  dns:'只处理本线路网关的域名解析。请填写同一服务商提供的 IP、协议、端口和证书域名。手机本地 DNS 需另行配置。',
  follow:line.follow?'解除后保留当前落地及端口，不再跟随来源更新。':'落地和名称跟随来源更新，DNS、分流和监听端口独立。手动改动来源前请停止所有成员。订阅自动更新可能重启成员代理。',
  pool:'使用当前专线连接此落地。保存后在 VPS 分流中指定业务，或设置固定端口。更换时请重新填写连接参数。',
@@ -453,6 +483,7 @@ function options(line,op,item){
  e.preventDefault()
  const values=Object.fromEntries(new FormData(form))
  const payload=op==='split'?{policy:Object.fromEntries(Object.entries(values).filter(([k,v])=>k in services&&v))}:values
+ if(op==='monitor'&&monitor.value!=='manual')payload.control_port=monitor.value
  if(op==='split')payload.custom=f.custom.value
  if(op==='dns')payload.resolver={type:f.dnsType.value,port:f.dnsPort.value,server:f.dnsIP.value,sni:f.dnsHost.value,path:f.dnsPath.value,cache:f.dnsCache.value==='yes'}
  if(op==='follow')payload.source=line.follow?'':f.origin.value
@@ -492,13 +523,25 @@ function editor(user){
  fields.uid.readOnly=!!user
  for(const k of ['uid','port','control','quota','rules','allow'])fields[k].value=user?user[k]:({quota:0}[k]??'')
  if(user?.expires){const dt=new Date(user.expires*1000);fields.expiry.value=new Date(dt-dt.getTimezoneOffset()*60000).toISOString().slice(0,16)}
+ fields.mode.value=user?.mode||'manual'
  const selected=()=>[...$('choices').querySelectorAll(':checked')].map(x=>x.value)
  function adjust(){
  const paths=selected(),final=fields.final.value,game=fields.game.value
- fields.final.replaceChildren(...(paths.length>1?[new Option('手动切换组','AUTO')]:[]),...paths.map(k=>new Option(k,k)))
+ toggle($('failoverFields'),paths.length<2)
+ const primary=fields.primary.value||user?.primary
+ fields.primary.replaceChildren(...paths.map(k=>new Option(k,k)))
+ if(paths.includes(primary))fields.primary.value=primary
+ const standby=fields.mode.value==='standby'
+ fields.primary.disabled=!standby
+ $('standbyNote').hidden=!standby
+ fields.final.replaceChildren(...(paths.length>1?[new Option(standby?'主备切换组':'手动切换组','AUTO')]:[]),...paths.map(k=>new Option(k,k)))
  fields.game.replaceChildren(new Option('跟随默认',''),...paths.map(k=>new Option(k,k)))
  if(paths.includes(final))fields.final.value=final
  if(paths.includes(game))fields.game.value=game
+ }
+ fields.mode.onchange=()=>{
+ adjust()
+ if(fields.mode.value==='standby')fields.final.value='AUTO'
  }
  $('choices').replaceChildren()
  for(const line of state.lines){
@@ -599,16 +642,77 @@ function record(parent,key,title,badge,style,subtitle,stats,action,expanded,expa
 }
 let activeLine,activeUser,linePage='概览'
 const matches=(id,values)=>values.join(' ').toLowerCase().includes($(id).value.trim().toLowerCase())
-function connections(user){
- const modal=$('sessions'),uid=user.uid,box=$('flows')
+function groupLabel(tag){
+ const key=tag.replace(/^live-/,'')
+ return ({'default-tcp':'其余 TCP','default-udp':'其余 UDP',...services})[key]||tag
+}
+function flowTarget(line,tag){
+ if(!line)return tag
+ if(tag.startsWith('live-'))return groupLabel(tag)
+ if(tag==='via-iwan')return '专线直出'
+ if(tag==='best')return '落地优选'
+ return line.pool.find(x=>x.tag===tag)?.title||tag
+}
+function liveRoutes(line){
+ const modal=$('switches'),name=line.name,grid=$('liveGrid'),note=$('liveNote')
+ $('switchTitle').textContent=name+' · 在线切换'
+ grid.replaceChildren()
+ modal.showModal()
+ let busy=false
+ const refreshGroups=async(group,target)=>{
+ if(busy||modal.onclose!==cleanup)return
+ busy=true;note.textContent=group?'正在切换…':'正在读取核心配置…'
+ $('liveReload').disabled=true
+ for(const input of grid.querySelectorAll('select'))input.disabled=true
+ try{
+ const {groups}=await api(group?'line-switch':'line-groups',{name,group,target})
+ if(!modal.open||modal.onclose!==cleanup)return
+ grid.replaceChildren()
+ for(const entry of groups){
+ const field=node(grid,'label','',groupLabel(entry.group))
+ const picker=node(field,'select')
+ for(const key of entry.targets)picker.add(new Option(flowTarget(line,key),key))
+ picker.value=entry.current
+ picker.setAttribute('aria-label',groupLabel(entry.group))
+ picker.onchange=()=>refreshGroups(entry.group,picker.value)
+ const changed=entry.current!==entry.default
+ node(field,'small',changed?'changed':'',changed?'已切换 · 启动值为 '+flowTarget(line,entry.default):'与启动值一致')
+ }
+ note.textContent=group?'核心已确认切换。新连接使用所选出口。':'已读取当前出口'
+ }catch(e){
+ if(modal.onclose===cleanup){
+ grid.replaceChildren()
+ note.textContent='无法确认当前出口，请检查线路和代理进程后刷新。'+e.message
+ }
+ }finally{
+ if(modal.onclose===cleanup)$('liveReload').disabled=false
+ busy=false
+ }
+ }
+ function cleanup(){grid.replaceChildren();note.textContent=''}
+ modal.onclose=cleanup
+ $('liveReload').onclick=()=>refreshGroups()
+ $('liveFlows').onclick=()=>{modal.close();connections(null,line)}
+ refreshGroups()
+}
+function connections(user,line){
+ const uid=line?line.name:user.uid,scope=line?'line-':'user-',params=line?{name:uid}:{uid}
+ const modal=$('sessions'),box=$('flows')
+ $('flowHint').textContent=line?'每 4 秒读取线路核心的活动连接。下方按核心报告的出站链统计，包含主端口与固定端口。':'每 4 秒读取个人入口的活动连接。查看后续落地请打开对应线路的实时连接。'
+ const pathLabel=chain=>chain.slice().reverse().map(tag=>flowTarget(line,tag)).join(' → ')
+
  $('sessionTitle').textContent=uid+' · 实时连接'
  $('flowSearch').value='';$('flowNetwork').value=''
  $('flowPrivate').checked=true
  let data,loading=false
  const draw=()=>{
  box.replaceChildren()
+ $('flowCounts').replaceChildren()
  if(!data)return
- const records=data.rows.filter(r=>(!$('flowNetwork').value||r.network===$('flowNetwork').value)&&matches('flowSearch',[r.host,r.src,r.dst,r.port,r.rule,...r.chain]))
+ for(const [path,count] of Object.entries(data.counts)){
+ node($('flowCounts'),'span','',pathLabel(path.split(' → '))+' · '+count)
+ }
+ const records=data.rows.filter(r=>(!$('flowNetwork').value||r.network===$('flowNetwork').value)&&matches('flowSearch',[r.host,r.src,r.dst,r.port,r.rule,r.inbound,pathLabel(r.chain),...r.chain]))
  $('flowCount').textContent='当前 '+data.total+' 条 · 匹配 '+records.length+' 条'+(data.total>512?' · 仅加载前 512 条':'')
  if(!records.length)node(box,'p','muted','没有匹配的活动连接')
  for(const r of records){
@@ -616,7 +720,11 @@ function connections(user){
  const hide=$('flowPrivate').checked
  node(body,'b','',r.network.toUpperCase()+' · '+(hide?'已隐藏地址':r.host||r.dst||'未知目标')+' · '+r.port)
  if(!hide)node(body,'small','',address(r.src,r.sport)+' → '+address(r.dst||r.host,r.port))
- node(body,'small','',r.chain.join(' → ')+'　↑ '+bytes(r.up)+'　↓ '+bytes(r.down)+'　'+Math.max(0,Math.floor((Date.now()-Date.parse(r.start))/1000))+' 秒')
+ if(line){
+ const key=r.inbound.split('/').pop()
+ node(body,'small','',key==='phone'?'主端口':key==='dedicated'?'直出端口':key.startsWith('fixed-')?'固定端口 · '+flowTarget(line,key.slice(6)):key)
+ }
+ node(body,'small','',pathLabel(r.chain)+'　↑ '+bytes(r.up)+'　↓ '+bytes(r.down)+'　'+Math.max(0,Math.floor((Date.now()-Date.parse(r.start))/1000))+' 秒')
  if(!hide)node(body,'small','','命中 '+r.rule)
  button(el,'断开',()=>close(r.id),'red')
  }
@@ -625,24 +733,24 @@ function connections(user){
  if(loading||!modal.open||modal.onclose!==cleanup||document.hidden)return
  loading=true
  try{
- const result=await api('user-connections',{uid})
+ const result=await api(scope+'connections',params)
  if(modal.open&&modal.onclose===cleanup){data=result;draw()}
  }catch(e){
- if(modal.onclose===cleanup){box.replaceChildren();data=null;$('flowCount').textContent=e.message}
+ if(modal.onclose===cleanup){box.replaceChildren();$('flowCounts').replaceChildren();data=null;$('flowCount').textContent=e.message}
  }finally{loading=false}
  }
  const close=async id=>{
  if(!confirm(id==='all'?'断开 '+uid+' 的所有连接？':'断开此连接？'))return
- try{await api('user-close',{uid,id});await update()}catch(e){$('flowCount').textContent=e.message}
+ try{await api(scope+'close',{...params,id});await update()}catch(e){$('flowCount').textContent=e.message}
  }
  $('closeFlows').onclick=()=>close('all')
  $('flowSearch').oninput=$('flowNetwork').onchange=$('flowPrivate').onchange=draw
  const interval=setInterval(update,4000)
  function cleanup(){
- clearInterval(interval);data=null;box.replaceChildren();$('flowSearch').value='';$('flowCount').textContent=''
+ clearInterval(interval);data=null;box.replaceChildren();$('flowCounts').replaceChildren();$('flowSearch').value='';$('flowCount').textContent=''
  }
  modal.onclose=cleanup
- modal.showModal();update()
+ modal.showModal();modal.scrollTop=0;update()
 }
 function customers(){
  $('load').textContent=state.host.load
@@ -674,11 +782,13 @@ function customers(){
  if(on)button(actions,'实时连接',()=>connections(u))
  if(!on||!u.valid)node(actions,'small','','启用后可获取订阅')
  const sample=s.days?u.totals:{}
- dataGrid(detail,[['授权线路',u.paths.join(' / ')],['默认调度',u.final==='AUTO'?'手动切换组':u.final],['游戏域名',u.game||'跟随默认'],
+ dataGrid(detail,[['授权线路',u.paths.join(' / ')],['默认调度',u.final==='AUTO'?(u.mode==='standby'?'主备切换组':'手动切换组'):u.final],['游戏域名',u.game||'跟随默认'],
  ['今日',bytes(sample.today)],['近 7 天',bytes(sample.week)],['本月',bytes(sample.month)],
  ['累计用量',bytes(s.used)+' / '+(u.quota?u.quota+' MiB':'不限')],['远程规则',u.remote_count+' 条'],['到期时间',u.expires?new Date(u.expires*1000).toLocaleString():'不限']])
  node(detail,'p','muted',live?'活动连接 '+s.connections+(s.upRate!==undefined?'　↑ '+bytes(s.upRate)+'/s　↓ '+bytes(s.downRate)+'/s':''):'暂无实时样本')
- if(live&&u.paths.length>1&&u.selectable){
+ if(u.mode==='standby'){
+ node(detail,'p','muted','主备组 · 优先 '+u.primary+(live?' · 当前 '+s.selected+' · 接口就绪 '+(s.available?.join(' / ')||'无'):''))
+ }else if(live&&u.paths.length>1&&u.selectable){
  const picker=node(node(detail,'label','','手动切换组 · 新连接生效，重启恢复首条'),'select')
  for(const name of u.paths)picker.add(new Option(name,name))
  picker.value=s.selected||u.paths[0]
@@ -708,6 +818,12 @@ function lineDetails(detail,line,stopped){
  }
  const change=fn=>()=>stopped?fn():tell('请先停止线路并刷新状态')
  const option=(parent,label,op,item,cls)=>button(parent,label,change(()=>options(line,op,item)),cls)
+ if(line.control_port&&line.proxy==='active'&&['概览','业务分流'].includes(linePage)){
+ const actions=node(detail,'div','actions')
+ if(pool.length)button(actions,'在线切换',()=>liveRoutes(line),'primary')
+ button(actions,'实时连接',()=>connections(null,line))
+ if(pool.length)node(detail,'p','muted','下方为启动配置。当前出口请查看「在线切换」。')
+ }
  if(linePage==='概览'){
  const rates=snapshots.get(name)?.rates
  dataGrid(detail,[['隧道服务',units[line.tunnel]],['代理进程',units[line.proxy]],['隧道 IPv4',line.ips.join('、')||'—'],
@@ -769,7 +885,7 @@ function lineDetails(detail,line,stopped){
  const row=node(detail,'div','item')
  node(row,'span','muted grow','未匹配流量');node(row,'b','',map.get('exit')||'由派网选路')
  }else{
- dataGrid(detail,[['隧道服务器',address(line.server,line.port)],['本地监听',address(line.listen,line.listen_port)],['直出端口',line.extra_port||'未开启']])
+ dataGrid(detail,[['隧道服务器',address(line.server,line.port)],['本地监听',address(line.listen,line.listen_port)],['直出端口',line.extra_port||'未开启'],['实时管理',line.control_port?'本机 '+line.control_port:'未开启']])
  const assigned=state.users.filter(u=>u.paths.includes(name)).map(u=>u.uid)
  if(assigned.length)node(detail,'p','notice','编辑线路、换代理密码或删除前，请先解除用户授权。关联用户为 '+assigned.join('、'))
  if(members.length)node(detail,'p','notice','删除前请先解除以下线路的共享关系。'+members.join('、'))
@@ -778,6 +894,7 @@ function lineDetails(detail,line,stopped){
  option(actions,'更换账号','account')
  button(actions,'订阅名称',()=>options(line,'labels'))
  option(actions,'加密 DNS','dns')
+ option(actions,'实时管理','monitor')
  if(pool.length)option(actions,'直出端口','dedicated')
  const danger=node(detail,'div','actions danger')
  for(const [op,label] of [['rekey','更换代理密码'],['delete','删除线路']])

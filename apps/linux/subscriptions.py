@@ -107,7 +107,7 @@ def mobile(nodes, profiles, configs):
         title=(profile.get('label') or '专线')+' · '+name
         landed=cfg['route']['final']=='exit'
         label=title+' → '+(profile.get('landing') or '落地') if landed else title
-        if any(r.get('inbound')=='phone' and r.get('action')=='route' for r in cfg['route']['rules']):
+        if any(r.get('inbound') in ('phone',['phone']) and r.get('action')=='route' for r in cfg['route']['rules']):
             label=title+' · VPS 分流'
         proxies.append(dict(n,name=label))
         primary.append(label)

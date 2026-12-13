@@ -16,6 +16,50 @@ LOCAL='127.0.0.1'
 
 
 class Loopback(unittest.TestCase):
+    def test_standby(self):
+        import relay
+        from unittest.mock import patch
+        if 'with_clash_api' not in subprocess.check_output([os.environ['SING_BOX'],'version'],text=True):
+            self.skipTest('requires sing-box with_clash_api')
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        def port():
+            with socket.socket() as sock:
+                sock.bind((LOCAL,0))
+                return sock.getsockname()[1]
+        lines={}
+        for key in ('iwan0','iwan1','iwan2'):
+            node,cfg=gateway.pair(LOCAL,LOCAL,key,port())
+            lines[key]=dict(node=node,inbound=cfg['inbounds'][0])
+        args=dict(uid='test',port=port(),control=port(),paths=list(lines),rules='',final='AUTO',
+                  mode='standby',primary='iwan1',game='iwan0')
+        for invalid in [dict(primary='iwan3'),dict(final='iwan0'),dict(paths=['iwan1'])]:
+            with self.assertRaises(ValueError):
+                relay.build(dict(args,**invalid),lines)
+        user=relay.build(args,lines)
+        self.assertEqual(user['config']['route']['rules'][-1]['outbound'],'iwan0')
+        self.start_core(relay.manual_config(user),args['port'])
+        standby=relay.Standby(user)
+        def step(second,available,expected):
+            with patch('relay.local_interface',side_effect=lambda name:name in available),                  patch('relay.time.monotonic',return_value=second):
+                snapshot=relay.sample(user,0)
+                standby.step(snapshot)
+                self.assertEqual(snapshot['selected'],expected)
+                self.assertEqual(relay.sample(user,0)['selected'],expected)
+        step(0,lines,'iwan1')
+        step(2,['iwan0'],'iwan1')
+        step(4,lines,'iwan1')
+        step(6,['iwan0','iwan2'],'iwan1')
+        step(8,['iwan0','iwan2'],'iwan0')
+        step(10,lines,'iwan0')
+        step(39,lines,'iwan0')
+        step(40,lines,'iwan1')
+        step(42,[],'iwan1')
+        step(44,[],'iwan1')
+        step(46,['iwan2'],'iwan2')
+        self.assertFalse(relay.local_interface('iwan9999'))
+        self.assertNotIn('urltest',str(user['config']))
+
     def test_wireguard_loopback(self):
         import base64
         from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
@@ -210,6 +254,11 @@ class Loopback(unittest.TestCase):
                                          method=node['cipher'],password=key,detour='via-iwan'))
         cfg['route']['final']='exit'
         panel.split(cfg,dict(youtube='exit-b',media='exit',udp='exit-b'),'DOMAIN,custom.example,exit-b')
+        use_controller='with_clash_api' in subprocess.check_output([os.environ['SING_BOX'],'version'],text=True)
+        if use_controller:
+            cfg['experimental']=dict(clash_api=dict(external_controller='127.0.0.1:'+str(port()),
+                                                    secret=secrets.token_urlsafe(32)))
+            panel.compile_live(cfg)
         self.start_core(cfg,entry)
         client=port()
         local=dict(type='direct',listen=LOCAL,listen_port=client,override_address=LOCAL,override_port=target)
@@ -239,6 +288,37 @@ class Loopback(unittest.TestCase):
             self.assertEqual(peer[0],'127.0.0.3')
             udp.sendto(msg,peer)
             self.assertEqual(u.recv(64),b'probe')
+
+        if use_controller:
+            def choose(group,target):
+                result=panel.live_action(cfg,'line-switch',dict(group=group,target=target))
+                self.assertEqual(next(x['current'] for x in result['groups'] if x['group']==group),target)
+            with socket.create_connection((LOCAL,client),timeout=4) as old:
+                msg=b'GET / HTTP/1.1\r\nHost: www.youtube.com\r\n\r\n'
+                old.sendall(msg)
+                conn,source=tcp.accept()
+                with conn:
+                    conn.settimeout(4)
+                    self.assertEqual(source[0],'127.0.0.3')
+                    self.assertEqual(conn.recv(len(msg),socket.MSG_WAITALL),msg)
+                    rows=panel.live_action(cfg,'line-connections',{})['rows']
+                    self.assertTrue(any('exit-b' in r['chain'] for r in rows),rows)
+                    choose('live-youtube','exit')
+                    with socket.create_connection((LOCAL,client),timeout=4) as new:
+                        new.sendall(msg)
+                        other,peer=tcp.accept()
+                        with other:
+                            self.assertEqual(peer[0],'127.0.0.2')
+                    old.sendall(b'still alive')
+                    self.assertEqual(conn.recv(11,socket.MSG_WAITALL),b'still alive')
+            choose('live-udp','exit')
+            with socket.socket(type=socket.SOCK_DGRAM) as u:
+                u.settimeout(4)
+                u.sendto(b'new flow',(LOCAL,client))
+                data,peer=udp.recvfrom(64)
+                self.assertEqual(peer[0],'127.0.0.2')
+                udp.sendto(data,peer)
+                self.assertEqual(u.recv(64),b'new flow')
 
     def start_core(self,config,port):
         path=Path(self.tmp.name)/f'{port}.json'

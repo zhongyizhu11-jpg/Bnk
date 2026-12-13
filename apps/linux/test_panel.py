@@ -15,6 +15,53 @@ from test_gateway import SAMPLE, ALT
 
 
 class Panel(unittest.TestCase):
+    def test_line_control(self):
+        if "with_clash_api" not in subprocess.check_output([self.s.binary,"version"],text=True):
+            self.skipTest("requires sing-box with_clash_api")
+        act=self.s.act
+        act('create',self.sample)
+        base=dict(name='iwan0',kind='trojan',host='8.8.8.8',exit_port=443,sni='example.org',secret='x')
+        act('egress',base)
+        act('pool',dict(base,title='乙',host='8.8.4.4'))
+        act('pin',dict(name='iwan0',target='exit',pin_port=32456))
+        act('split',dict(name='iwan0',policy=dict(youtube='best'),custom='NETWORK,udp,exit'))
+        before=self.s.config('iwan0')
+        for port in [31080,32456,18770,18771,self.admin,self.feed,0,65536]:
+            with self.assertRaises(ValueError):
+                act('monitor',dict(name='iwan0',control_port=port))
+        act('monitor',dict(name='iwan0',control_port=32500))
+        compiled=self.s.deployed('iwan0')
+        secret=compiled['experimental']['clash_api']['secret']
+        self.assertNotIn(secret,str(act('state',{})))
+        self.assertEqual([x['tag'] for x in compiled['outbounds'] if x['type']=='selector'],
+                         ['live-youtube','live-default-tcp','live-default-udp'])
+        self.assertEqual([r['outbound'] for r in compiled['route']['rules'] if r.get('inbound')=='fixed-exit'],['exit'])
+        self.assertEqual([r['outbound'] for r in compiled['route']['rules'] if r.get('inbound')==['phone']],['exit'])
+        act('edit',dict(self.sample,mtu=1330))
+        self.assertEqual(act('state',{})['lines'][0]['control_port'],32500)
+        self.assertEqual(panel.policy(self.s.config('iwan0')),dict(youtube='best'))
+        act('create',dict(ALT,public=self.sample['public'],listen='127.0.0.1'))
+        with self.assertRaises(ValueError):
+            act('monitor',dict(name='iwan1',control_port=32500))
+        with self.assertRaises(ValueError):
+            act('user-save',dict(uid='test',port=32000,control=32500,paths=['iwan0'],final='iwan0',rules=''))
+        with patch('panel.status',return_value='active'):
+            for group,target in [('live-youtube','unknown'),('live-bad','exit'),('../x','exit')]:
+                with self.assertRaises(ValueError):
+                    act('line-switch',dict(name='iwan0',group=group,target=target))
+        act('monitor',dict(name='iwan0',control_port=''))
+        restored=self.s.deployed('iwan0')
+        self.assertEqual(restored['outbounds'],before['outbounds'])
+        self.assertNotIn('experimental',restored)
+        self.assertNotIn('live-',str(restored))
+
+    def test_custom_route_subscription(self):
+        self.s.act('create',self.sample)
+        self.s.act('split',dict(name='iwan0',policy={},custom='DOMAIN,example.org,via-iwan'))
+        for fmt in ('stashrules','mihomorules'):
+            cfg=yaml.safe_load(self.s.export(fmt))
+            self.assertIn('VPS 分流',cfg['proxies'][0]['name'])
+
     def test_optional_diagnostics(self):
         import ops
         self.assertEqual(ops.mtu_search(1440,lambda size:size<=1367),1367)

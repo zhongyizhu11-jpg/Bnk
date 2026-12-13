@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), w
     def shot(name):
         if 'SHOTS' in os.environ:
-            page.screenshot(path=Path(os.environ['SHOTS'])/('iwan-beta4-'+name+'.png'))
+            page.screenshot(path=Path(os.environ['SHOTS'])/('iwan-beta5-'+name+'.png'))
     def click(label):page.get_by_role('button',name=label,exact=True).click()
     resize(1280)
     shot('login')
@@ -61,7 +61,21 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
     assert page.locator('.record:visible').count()==1
     click('管理 iwan1');click('落地池');click('共享落地池')
     page.click('#options .primary');page.get_by_text('共享自 iwan0',exact=False).wait_for()
-    click('设置');click('加密 DNS')
+    click('设置');click('实时管理')
+    page.select_option('#monitorMode','auto')
+    shot('monitor')
+    page.click('#options .primary')
+    page.wait_for_selector('#settings',state='hidden')
+    assigned=panel.control_port(store.deployed('iwan1'))
+    assert 1024<=assigned<=65535
+    page.get_by_text(f'本机 {assigned}',exact=True).wait_for()
+    click('实时管理')
+    assert page.input_value('#monitorMode')=='manual'
+    page.select_option('#monitorMode','')
+    page.click('#options .primary')
+    page.wait_for_selector('#settings',state='hidden')
+    assert not panel.control_port(store.deployed('iwan1'))
+    click('加密 DNS')
     page.select_option('#options [name=dnsType]','tls')
     page.fill('#options [name=dnsHost]','example.org')
     shot('dns')
@@ -90,9 +104,15 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
     page.get_by_text('新增测试线路',exact=True).wait_for()
     page.click('#userTab')
     shot('users')
-    click('编辑权限');shot('editor')
+    click('编辑权限')
+    page.select_option('#customerForm [name=mode]','standby')
+    page.select_option('#customerForm [name=primary]','iwan1')
+    page.locator('#standbyNote').scroll_into_view_if_needed()
+    shot('editor')
     page.click('#customerForm .primary')
     page.wait_for_selector('#customer',state='hidden')
+    page.get_by_text('主备切换组',exact=True).first.wait_for()
+    assert store.users()['demo']['primary']=='iwan1'
     page.click('#exportTab')
     assert page.locator('#fmt option').count()==12
     page.select_option('#fmt','mihomorules')
