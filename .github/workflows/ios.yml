@@ -48,3 +48,9 @@ jobs:
           key: spm-perception-2011-v1
       - run: git config --global http.version HTTP/1.1
       - run: bash build-ios.sh --check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iWAN-unsigned-needs-Apple-signing
+          path: build/iWAN-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7

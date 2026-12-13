@@ -30,6 +30,12 @@ if [[ "${1:-}" == --check ]]; then
     for info in "$app"/PlugIns/*.appex/Info.plist; do
         if [[ "$(plutil -extract NSExtension.NSExtensionPointIdentifier raw "$info")" == com.apple.networkextension.packet-tunnel ]]; then
             echo "Packet Tunnel 扩展已嵌入"
+            if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+                mkdir -p build/package/Payload
+                ditto "$app" "build/package/Payload/$(basename "$app")"
+                (cd build/package && ditto -c -k --keepParent Payload ../iWAN-unsigned.ipa)
+                unzip -tq build/iWAN-unsigned.ipa
+            fi
             exit 0
         fi
     done
