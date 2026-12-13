@@ -34,7 +34,7 @@ jobs:
         with:
           go-version: 1.25.3
           cache-dependency-path: sing-box/go.sum
-      - uses: actions/cache@v5
+      - uses: actions/cache/restore@v5
         id: aar
         with:
           path: sing-box-for-android/app/libs/libbox.aar
@@ -47,11 +47,16 @@ jobs:
           go install github.com/sagernet/gomobile/cmd/gobind@v0.1.8
           mkdir -p ../sing-box-for-android/app/libs
           go run ./cmd/internal/build_libbox -target android -platform android/arm64
+      - uses: actions/cache/save@v5
+        if: steps.aar.outputs.cache-hit != 'true'
+        with:
+          path: sing-box-for-android/app/libs/libbox.aar
+          key: android-arm64-54ed58499d7063136ed52dabf87d179d252425d0-v1
       - name: Build arm64 without signing material
         working-directory: sing-box-for-android
         run: |
           python3 ../apps/android/prepare.py
-          ./gradlew --no-daemon --max-workers=3 :app:assembleOtherRelease
+          ./gradlew --info --no-daemon --max-workers=3 :app:assembleOtherRelease
           apk=$(find app/build/outputs/apk/other/release -name '*.apk' -print -quit)
           unzip -Z1 "$apk" | grep '^lib/arm64-v8a/libbox.so$'
           cp "$apk" ../iwan-android-unsigned.apk

@@ -39,3 +39,17 @@ change(file,'                val remoteURL = binding.remoteURL.text','''        
                 } else {
                 require(remoteURL.startsWith("https://")) { "远程订阅需要 HTTPS" }''')
 change(file,'        ProfileManager.create(profile)','        }\n        ProfileManager.create(profile)')
+# FOSS only. Avoid Play publishing plugins and resolve KSP directly.
+change('build.gradle',"    id 'com.github.triplet.play' version '3.12.1' apply false","")
+change('app/build.gradle','    id "com.github.triplet.play"','')
+change('settings.gradle','pluginManagement {','''pluginManagement {
+    resolutionStrategy {
+        eachPlugin {
+            if (requested.id.id == 'com.google.devtools.ksp') {
+                useModule("com.google.devtools.ksp:symbol-processing-gradle-plugin:${requested.version}")
+            }
+        }
+    }''')
+f=Path('settings.gradle')
+f.write_text(f.read_text().replace('        mavenCentral()',"""        maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+        mavenCentral()"""))
