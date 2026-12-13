@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths-ignore: ['Signing/**', '.github/workflows/signing.yml', 'core/**', 'docs/**', '.github/workflows/core.yml', '.github/workflows/ios.yml', '*.md']
+    paths-ignore: ['tests/rules/loopback.py', 'Signing/**', '.github/workflows/signing.yml', 'core/**', 'docs/**', '.github/workflows/core.yml', '.github/workflows/ios.yml', '*.md']
 permissions:
   contents: read
 concurrency:

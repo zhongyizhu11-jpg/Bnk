@@ -20,3 +20,18 @@ NETWORK,udp,ENTRY
 ```
 
 支持 DOMAIN、DOMAIN-SUFFIX、DOMAIN-KEYWORD、IP-CIDR、IP-CIDR6、SRC-IP-CIDR、SRC-PORT、DST-PORT、NETWORK。动作可选 DIRECT、ENTRY、CHAIN、REJECT、REJECT-DROP。快速输入上限 256 KiB。域名规则依赖核心能识别目标域名。配置文件仍包含明文节点密码，不要公开分享。应用侧更新订阅时若收到重载错误，会尝试恢复原配置；断电、进程退出和真机网络恢复尚未验证。开发签名见 Signing/README.md。正式验收见 docs/验收.md。
+
+## 1c82204 节点导入与选路
+
+新建本地空白配置 → Shadowsocks 节点与策略 → 从节点链接导入。粘贴每行一个的 SIP002 链接或整段 Base64 编码列表。支持 Base64 用户信息、数字 IPv4 和方括号 IPv6、AES-128-GCM、AES-256-GCM、ChaCha20-IETF-Poly1305。暂不接受域名服务器、插件参数和旧式整条加密链接。输入区及本地配置含敏感信息，勿截屏或公开分享。
+
+- 顺序串联按行排列 1–8 跳，拒绝重复地址和端口。ENTRY 仅用于至少两跳。CHAIN 表示完整串联或当前策略组。
+- 手动选择和测速优选最多 256 个节点，完全相同的节点去重，按顺序编号。手动选择默认首个节点。
+- 测速优选使用 sing-box URLTest，通过各节点请求 https://www.gstatic.com/generate_204 ，间隔 5 分钟，容差 50 ms。未验证外部测速、真实故障切换和游戏表现。
+- 新增 PORT-RANGE,8000-9000,CHAIN 和 SRC-PORT-RANGE,1024-65535,DIRECT 等端口范围。PROTOCOL 支持 http、tls、quic、stun、ssh 和 bittorrent，依赖流量识别。
+
+在 macOS 上复测以下测试数据，要求本机可用回环端口 31701–31703 和 31710，且 PATH 包含 sing-box。脚本仅使用测试生成器的固定数据。它校验三套配置，替换测试入站及路由后验证三跳和默认选择的 TCP/UDP 路径，不测试用户自定义分流命中。
+```bash
+swiftc ApplicationLibrary/Views/Profile/ChainRules.swift ApplicationLibrary/Views/Profile/ChainImport.swift tests/rules/main.swift -o /tmp/iwan-rules
+/tmp/iwan-rules | python3 tests/rules/loopback.py
+```

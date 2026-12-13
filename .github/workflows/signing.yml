@@ -20,14 +20,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          available=$(gh api repos/zhongyizhu11-jpg/Bnk/actions/runs/49065976881/artifacts --jq '[.artifacts[] | select(.id==16656442359 and .expired==false)] | length')
+          available=$(gh api repos/zhongyizhu11-jpg/Bnk/actions/runs/49073381954/artifacts --jq '[.artifacts[] | select(.id==16659711002 and .expired==false)] | length')
           echo "available=$available" >> "$GITHUB_OUTPUT"
           if [ "$available" = 0 ]; then echo "::warning::Pinned artifact expired. Only profile tests executed."; fi
       - uses: actions/download-artifact@v6
         if: steps.build.outputs.available == '1'
         with:
           github-token: ${{ github.token }}
-          run-id: 49065976881
+          run-id: 49073381954
           name: iWAN-unsigned-needs-Apple-signing
       - name: Verify temporary signature structure
         if: steps.build.outputs.available == '1'
