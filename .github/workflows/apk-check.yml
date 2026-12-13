@@ -22,10 +22,20 @@ jobs:
           sudo setfacl -m "u:$USER:rw" /dev/kvm
           image='system-images;android-30;google_apis;x86_64'
           sdkmanager "$image" > /tmp/sdk.out
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          export ANDROID_USER_HOME="$HOME/.android"
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | avdmanager create avd -n iwan -k "$image" --force
+          ini=$(find "$HOME" -name iwan.ini -type f -print -quit)
+          test -n "$ini"
+          export ANDROID_AVD_HOME="$(dirname "$ini")"
+          emulator -list-avds | grep -w iwan
           emulator -avd iwan -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none > /tmp/emu.log 2>&1 &
           trap 'adb emu kill || true' EXIT
-          timeout 220 adb wait-for-device || { tail /tmp/emu.log; exit 1; }
+          pid=$!
+          sleep 6
+          kill -0 "$pid" || { tail -30 /tmp/emu.log; exit 1; }
+          timeout 90 adb wait-for-device || { tail /tmp/emu.log; exit 1; }
           for n in {1..120}; do
             if adb shell getprop sys.boot_completed | grep -q 1; then break; fi
             sleep 2
