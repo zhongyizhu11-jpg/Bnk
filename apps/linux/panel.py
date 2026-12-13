@@ -664,10 +664,19 @@ class Store:
         if op=='user-link':
             g.require(relay.valid(user,relay.metrics(user)) and status(uid,'user')=='active','用户未启用')
             path=self.identifier_link(user,data['format'])
-            if data.get('qr'):
+            mobile=data.get('mobile') is True
+            if data.get('qr') or mobile:
                 domain=data['domain'].rstrip('/')
                 g.require(re.fullmatch(r'https://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?',domain),'域名无效')
-                png=subprocess.run(['qrencode','-o','-'],input=(domain+path).encode(),
+                from urllib.parse import quote,urlsplit
+                g.require(urlsplit(domain).port!=0,'订阅端口无效')
+                payload=domain+path
+                if mobile:
+                    g.require(data['format'] in ('singbox','singfake'),'仅支持完整的 sing-box 配置')
+                    payload='sing-box://import-remote-profile?url='+quote(payload,safe='')+'#iWAN'
+                    if not data.get('qr'):
+                        return dict(import_link=payload)
+                png=subprocess.run(['qrencode','-o','-'],input=payload.encode(),
                                    capture_output=True,check=True,timeout=5).stdout
                 return dict(png=base64.b64encode(png).decode())
             return dict(path=path)

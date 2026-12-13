@@ -270,6 +270,8 @@ dialog form,#distribution{padding:0 18px calc(19px + env(safe-area-inset-bottom)
 <small>支持域名、关键词、正则、源和目标网段、端口、协议和 AND / OR / NOT。示例 AND,NETWORK=udp;DST-PORT=443,iwan0。目标为授权线路、AUTO（多线组）或 REJECT。</small>
 <p class="notice" id="userError" hidden></p><button class="primary">保存 · 暂不启动</button></form></dialog>
 <dialog id="distribution"><h2>用户订阅</h2><label>独立 HTTPS 订阅域名<input id="domain" placeholder="https://sub.example.com"></label><label>格式<select id="userfmt"></select></label>
+<label id="mobileImport" hidden><select id="mobileType" aria-label="导入方式"><option value="">普通订阅地址</option><option value="native">iWAN Mobile · 扫码导入</option></select></label>
+<small id="mobileHint" hidden>请使用可信客户端内置扫码功能。其他注册了相同链接协议的应用也可能读取导入链接。</small>
 <p class="muted">二维码含个人访问密钥，请勿公开。需要配置 HTTPS 反向代理。</p><div class="flex"><button id="userCopy">复制链接</button><button id="qr">显示二维码</button><button onclick="$('distribution').close()">关闭</button></div>
 <img id="qrImage" alt="个人订阅二维码" hidden style="width:100%;max-width:340px"><p id="distError"></p></dialog>
 <dialog id="edit"><form id="config"><div class="flex"><h2 id="title">新增线路</h2><button class="push" type="button" id="close">关闭</button></div>
@@ -699,17 +701,28 @@ function distribute(u){
  $('domain').value=$('base').value
  $('userfmt').replaceChildren(...Object.entries(state.formats).map(([k,[v]])=>new Option(v,k)))
  $('distError').textContent='';$('qrImage').hidden=true
+ $('mobileType').value=''
+ function reset(){
+ const native=['singbox','singfake'].includes($('userfmt').value)
+ $('mobileImport').hidden=!native
+ if(!native)$('mobileType').value=''
+ $('mobileHint').hidden=!$('mobileType').value
+ $('qrImage').hidden=true
+ $('qrImage').removeAttribute('src')
+ $('distError').textContent=''
+ }
+ reset()
  async function show(qr){
  try{
  const domain=$('domain').value.trim()
  if(!/^https:\/\/[A-Za-z0-9.-]+(:[0-9]+)?\/?$/.test(domain))throw Error('需要 HTTPS 域名')
- const result=await api('user-link',{uid:u.uid,format:$('userfmt').value,domain,qr})
+ const result=await api('user-link',{uid:u.uid,format:$('userfmt').value,domain,qr,mobile:$('mobileType').value==='native'})
  if(qr){$('qrImage').src='data:image/png;base64,'+result.png;$('qrImage').hidden=false}
- else await navigator.clipboard.writeText(new URL(domain).origin+result.path)
+ else await navigator.clipboard.writeText(result.import_link||new URL(domain).origin+result.path)
  $('distError').textContent=qr?'':'复制成功'
  }catch(e){$('distError').textContent=e.message}
  }
- $('domain').oninput=$('userfmt').onchange=()=>$('qrImage').hidden=true
+ $('domain').oninput=$('userfmt').onchange=$('mobileType').onchange=reset
  $('qr').onclick=()=>show(true);$('userCopy').onclick=()=>show(false)
  $('distribution').onclose=()=>$('qrImage').removeAttribute('src')
  $('distribution').showModal()

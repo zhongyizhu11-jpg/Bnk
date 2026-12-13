@@ -268,3 +268,7 @@ sub.example.com {
 ### 本地加密 DNS 验证
 
 在隔离测试环境使用 Python 3.11+、OpenSSL 和 aioquic 1.3.0，执行 `SING_BOX=/path/to/sing-box python3 -B smoke_dns.py`。测试在本地临时创建证书和三个 DNS 服务，将上游地址及受信任证书指向临时服务，检查 DNS 接管、加密解析及证书主机名不匹配时的拒绝行为。测试不访问公网 DNS，不验证实际手机系统是否存在旁路。
+
+### 手机扫码导入
+
+为已启用的个人入口点「个人订阅」，填入已配置 HTTPS 的域名，格式选择 sing-box 或 sing-box 双栈 Fake-IP，在导入方式中选择「iWAN Mobile · 扫码导入」。使用客户端内置扫码并核对来源域名后确认。二维码是带密钥的 sing-box 远程配置导入链接，其他注册同一协议的应用也可能读取。请勿转发给第三方。普通 HTTPS 订阅可继续使用「普通订阅地址」。仅有通用 SS 链接时可在 Android 网关版手动粘贴。

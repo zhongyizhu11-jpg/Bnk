@@ -406,6 +406,14 @@ srpassword=test-secret
                 self.assertEqual(code,200)
                 for n in inventory(self.root):
                     self.assertNotIn(n['password'],doc)
+            from urllib.parse import urlsplit,parse_qs
+            mobile=dict(uid='gamer',format='singfake',domain='https://example.org:8443/',mobile=True)
+            link=urlsplit(act('user-link',mobile)['import_link'])
+            self.assertEqual((link.scheme,link.netloc),('sing-box','import-remote-profile'))
+            self.assertEqual(parse_qs(link.query)['url'],['https://example.org:8443'+self.s.identifier_link(record,'singfake')])
+            for invalid in [dict(format='links'),dict(domain='http://example.org'),dict(domain='https://example.org:99999')]:
+                with self.assertRaises(ValueError):
+                    act('user-link',dict(mobile,**invalid))
             act('rotate',{})
             self.assertEqual(self.call(url,admin=False)[0],404)
             url=act('user-link',dict(uid='gamer',format='links'))['path']

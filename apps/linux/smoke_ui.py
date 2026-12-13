@@ -135,6 +135,25 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
     page.wait_for_selector('#customer',state='hidden')
     page.get_by_text('主备切换组',exact=True).first.wait_for()
     assert store.users()['demo']['primary']=='iwan1'
+    # Local demo account only. Verify the same import scheme parsed by libbox.
+    panel.status=lambda name,kind:'active' if kind=='user' else 'inactive'
+    page.click('#recheck')
+    click('个人订阅')
+    page.fill('#domain','https://example.org')
+    page.select_option('#userfmt','singbox')
+    page.select_option('#mobileType','native')
+    page.context.grant_permissions(['clipboard-read','clipboard-write'])
+    page.click('#userCopy')
+    page.get_by_text('复制成功',exact=True).wait_for()
+    imported=page.evaluate('navigator.clipboard.readText()')
+    assert imported.startswith('sing-box://import-remote-profile?url=https%3A%2F%2Fexample.org%2Fsub%2Fu%2Fdemo%2Fsingbox%2F')
+    page.evaluate("navigator.clipboard.writeText('')")
+    shot('mobile-import')
+    page.select_option('#userfmt','links')
+    assert not page.locator('#mobileImport').is_visible()
+    page.locator('#distribution').get_by_text('关闭',exact=True).click()
+    panel.status=lambda *args:'inactive'
+    page.click('#recheck')
     page.click('#exportTab')
     assert page.locator('#fmt option').count()==12
     page.select_option('#fmt','mihomorules')

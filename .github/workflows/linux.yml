@@ -95,6 +95,8 @@ jobs:
           assert row['service']=='active' and 'used' in row['stats']
           qr=login.request('/api/user-link',dict(user,format='links',qr=True,domain='https://example.org'))
           assert base64.b64decode(qr['png']).startswith(b'\x89PNG')
+          qr=login.request('/api/user-link',dict(user,format='singbox',qr=True,mobile=True,domain='https://example.org'))
+          assert base64.b64decode(qr['png']).startswith(b'\x89PNG')
           login.request('/api/user-delete',user)
           assert not login.request('/api/state',{})['users']
           PYUSER
