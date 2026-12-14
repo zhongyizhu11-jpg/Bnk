@@ -429,10 +429,18 @@ def main():
     elif action=='status':
         for row in login.state():
             print(row['name'],row['tunnel'],row['proxy'],row['traffic'])
-    elif action in ('backup','maintain'):
+    elif action=='backup':
         backup()
-        if action=='maintain':
+    elif action=='maintain':
+        stamp=Path('/run/iwan-maintenance.result')
+        write(stamp,'working')
+        try:
+            backup()
             sync()
+        except BaseException:
+            write(stamp,'failed')
+            raise
+        write(stamp,'success')
     elif action=='restore':
         restore(Path(sys.argv[2] if len(sys.argv)>2 else input('备份路径：')))
     elif action=='rules':

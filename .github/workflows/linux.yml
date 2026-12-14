@@ -32,6 +32,7 @@ jobs:
           python3 -B test_panel.py
           python3 -B test_chain.py
           python3 -B smoke_dns.py
+          python3 -B smoke_scale.py
           export IWAN_ENGINE="$RUNNER_TEMP/iwan-engine"
           curl -fsSL --retry 3 https://raw.githubusercontent.com/zhongyizhu11-jpg/Bnk/95d828ebe16baae15a793f437a9f89a366daedde/dist/engine/iwan-engine-amd64 -o "$IWAN_ENGINE"
           echo "2073c1ccea1ff4cb2f56d801b7d831318ca2e87af8c00a862090f2eb44bd4a94  $IWAN_ENGINE" | sha256sum -c

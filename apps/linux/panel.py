@@ -65,8 +65,11 @@ def maintenance(action):
         result='working'
     elif fields.get('ActiveState')=='failed':
         result='failed'
-    elif fields.get('ExecMainStartTimestampMonotonic','0')!='0' and fields.get('Result')=='success':
-        result='success'
+    else:
+        stamp=Path('/run/iwan-maintenance.result')
+        if stamp.is_file():
+            saved=stamp.read_text().strip()
+            result=saved if saved in ('success','failed') else 'unknown'
     return dict(timer=system('is-active',timer).stdout.strip()=='active',result=result)
 
 
