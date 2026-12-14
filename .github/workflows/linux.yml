@@ -2,7 +2,7 @@ name: Linux gateway
 on:
   workflow_dispatch:
   push:
-    paths: ['apps/linux/**', '.github/workflows/linux.yml']
+    paths: ['apps/linux/**', '.github/workflows/linux.yml', 'dist/linux/**']
 permissions:
   contents: read
 jobs:
@@ -23,6 +23,23 @@ jobs:
           bash -n oneclick.sh
           bash bundle.sh > "$RUNNER_TEMP/iwan-install.sh"
           bash -n "$RUNNER_TEMP/iwan-install.sh"
+          (cd ../../dist/linux && sha256sum -c SHA256SUMS)
+          # Check the complete shell wrapper and extracted payload. Archive times can differ.
+          python3 - "$RUNNER_TEMP/iwan-install.sh" ../../dist/linux/iwan-install.sh <<'PYBUILD'
+          import io,sys,tarfile,base64,pathlib,hashlib
+          def files(f):
+              raw=pathlib.Path(f).read_bytes().split(b"\nIWAN_DATA\n")
+              before,encoded=raw[0].split(b"<<'IWAN_DATA'\n")
+              payload=base64.b64decode(encoded)
+              digest,after=raw[1].split(b'\n',1)
+              assert digest==b'digest='+hashlib.sha256(payload).hexdigest().encode()
+              with tarfile.open(fileobj=io.BytesIO(payload)) as t:
+                  return before,[(m.name,t.extractfile(m).read()) for m in t],after
+          built=files(sys.argv[1])
+          assert built==files(sys.argv[2])
+          print('Verified delivery installer and',len(built[1]),'payload files')
+          PYBUILD
+          cp ../../dist/linux/iwan-install.sh "$RUNNER_TEMP/iwan-install.sh"
           curl -fsSL https://github.com/SagerNet/sing-box/releases/download/v1.12.12/sing-box-1.12.12-linux-amd64.tar.gz -o "$RUNNER_TEMP/sb.tar.gz"
           echo "7c103cb2f9a7dc54cb82962043596718ed27989a478d6405f0939a9b775f889f  $RUNNER_TEMP/sb.tar.gz" | sha256sum -c
           tar xzf "$RUNNER_TEMP/sb.tar.gz" -C "$RUNNER_TEMP"
