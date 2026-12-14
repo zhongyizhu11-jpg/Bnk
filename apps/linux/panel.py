@@ -354,7 +354,12 @@ def pool_stats(name,connections=False):
 def compile_live(cfg,balance=None,hops=None):
     """Only wrap route targets on the main inbound. Leave guards, custom rules and pins intact."""
     rules=cfg['route']['rules']
-    policytools.apply_hops(landings(cfg),hops or {},balance)
+    pool=landings(cfg)
+    policytools.apply_hops(pool,hops or {},balance)
+    tcp_only={k for k,v in pool.items() if policytools.tcp_only(v)}
+    if tcp_only:
+        g.require(not any(o['tag']=='best' for o in cfg['outbounds']),'延迟优选包含仅 TCP 节点')
+        g.require(not any(r.get('network')=='udp' and r.get('outbound') in tcp_only for r in rules),'UDP 目标仅支持 TCP')
     if balance:
         opt=balance_options(cfg,balance)
         weights=opt.pop('weights')
@@ -373,7 +378,11 @@ def compile_live(cfg,balance=None,hops=None):
         targets.append('best')
     def wrap(rule,key):
         tag='live-'+key
-        cfg['outbounds'].append(dict(type='selector',tag=tag,outbounds=targets,
+        available=[t for t in targets if t not in tcp_only] if rule.get('network')=='udp' else targets
+        if rule['outbound'] not in available:
+            # No alternate UDP route was selected. Do not create a misleading group or bypass.
+            return
+        cfg['outbounds'].append(dict(type='selector',tag=tag,outbounds=available,
                                      default=rule['outbound'],interrupt_exist_connections=False))
         rule['outbound']=tag
     udp=False
@@ -759,6 +768,29 @@ class Store:
         if (self.root/'.pending').exists():
             self.restore()
         nodes=inventory(self.root)
+        if op in ('set-feed','set-apply'):
+            tag=data['tag']
+            g.require(re.fullmatch('[a-z0-9][a-z0-9_-]{0,62}',tag),'规则集名称错误')
+            file=self.root/'sources.json'
+            sources=json.loads(g.read(file)) if file.exists() else {}
+            key='set:'+tag
+            if op=='set-feed':
+                if data['url']:
+                    sources[key]=data['url']
+                else:
+                    sources.pop(key,None)
+                self.commit({'sources.json':json.dumps(sources)})
+                return {}
+            g.require(key in sources and hashlib.sha256(sources[key].encode()).hexdigest()==data['source_id'],'来源已变更')
+            digest=data['digest']
+            policytools.publish_set(tag,digest)
+            count=0
+            for node in nodes:
+                oldsets=self.deployed(node['name'])['route'].get('rule_set',[])
+                if any(x['tag']==tag and Path(x['path']).stem!=digest for x in oldsets):
+                    self.act('rebind',dict(name=node['name'],only=tag))
+                    count+=1
+            return dict(added=count)
         if op=='maintenance':
             g.require(self.root==g.ROOT,'仅安装版可管理维护任务')
             return maintenance(data['action'])
@@ -1092,7 +1124,8 @@ class Store:
                     if file.endswith('.json') and file.startswith('iwan'):
                         meta=profiles.get(file[:-5],{})
                         compiled=compile_live(json.loads(content),meta.get('balance'),meta.get('hops'))
-                        policytools.bind_sets(compiled)
+                        prior=self.deployed(file[:-5]) if (self.root/file).exists() else {}
+                        policytools.bind_sets(compiled,previous=prior,refresh=data.get('only',True) if op=='rebind' else False)
                         changes[file]=json.dumps(compiled,indent=2)
                         tmp=Path(d)/file
                         g.save(tmp,changes[file])
@@ -1174,7 +1207,7 @@ class API(BaseHTTPRequestHandler):
                 return self.download(self.path[10:])
             if not post or not self.path.startswith('/api/'):
                 return self.reply(404,{})
-            if self.path in ('/api/sync','/api/user-generation','/api/user-sync') and not isinstance(self.server,socketserver.ThreadingUnixStreamServer):
+            if self.path in ('/api/sync','/api/user-generation','/api/user-sync','/api/set-feed','/api/set-apply') and not isinstance(self.server,socketserver.ThreadingUnixStreamServer):
                 return self.reply(404,{})
             length=int(self.headers.get('Content-Length','0'))
             if not 0<length<=131072 or self.headers.get_content_type()!='application/json':

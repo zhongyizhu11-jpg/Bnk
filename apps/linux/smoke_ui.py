@@ -33,7 +33,7 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), w
     def shot(name):
         if 'SHOTS' in os.environ:
-            page.screenshot(path=Path(os.environ['SHOTS'])/('iwan-beta6-'+name+'.png'))
+            page.screenshot(path=Path(os.environ['SHOTS'])/('iwan-'+name+'.png'))
     def click(label):page.get_by_role('button',name=label,exact=True).click()
     resize(1280)
     shot('login')

@@ -224,6 +224,42 @@ class Loopback(unittest.TestCase):
                     self.assertEqual(c.recv(1),b'')
                     relay.close_sessions(u,'all')
 
+    def test_operator_path_check(self):
+        import ops
+        from concurrent.futures import ThreadPoolExecutor
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        with socket.socket() as tcp,socket.socket(type=socket.SOCK_DGRAM) as udp:
+            tcp.settimeout(6)
+            udp.settimeout(6)
+            tcp.bind((LOCAL,0))
+            tcp.listen()
+            udp.bind(tcp.getsockname())
+            with socket.socket() as sock:
+                sock.bind((LOCAL,0))
+                port=sock.getsockname()[1]
+            _,cfg=gateway.pair(LOCAL,LOCAL,'lo',port)
+            cfg['route']['rules']=[]
+            cfg['outbounds'][0]['inet4_bind_address']='127.0.0.2'
+            self.start_core(cfg,port)
+            def echo():
+                c,peer=tcp.accept()
+                with c:
+                    c.settimeout(3)
+                    self.assertEqual(peer[0],'127.0.0.2')
+                    c.sendall(c.recv(32,socket.MSG_WAITALL))
+                for i in range(10):
+                    data,peer=udp.recvfrom(256)
+                    self.assertEqual(peer[0],'127.0.0.2')
+                    udp.sendto(data if i else b'incorrect',peer)
+            with ThreadPoolExecutor(1) as pool:
+                task=pool.submit(echo)
+                result=ops.test_path(cfg['inbounds'][0],LOCAL,tcp.getsockname()[1],os.environ['SING_BOX'])
+                task.result()
+                self.assertTrue(result['tcp_echo'])
+                self.assertEqual(result['udp_replies'],9)
+                self.assertGreater(result['udp_mean_ms'],0)
+
     def test_split_hosts(self):
         import policytools,struct
         self.tmp=tempfile.TemporaryDirectory()

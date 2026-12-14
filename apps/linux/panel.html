@@ -609,9 +609,9 @@ for(const [key,title] of Object.entries(services)){
 }
 function targets(line){
  const choices=[['','不设置'],['via-iwan','专线直出']]
- for(const item of line.pool)choices.push([item.tag,(item.tag==='exit'&&item.title!=='默认落地'?'默认 · ':'')+item.title])
+ for(const item of line.pool)choices.push([item.tag,(item.tag==='exit'&&item.title!=='默认落地'?'默认 · ':'')+item.title+(item.tcp_only?' · 仅 TCP':'')])
  if(line.balance)choices.push(['balance','落地调度'])
- if(line.pool.length>1)choices.push(['best','所有落地 · 延迟优选'])
+ if(line.pool.length>1&&!line.pool.some(x=>x.tcp_only))choices.push(['best','所有落地 · 延迟优选'])
  return choices
 }
 function balanceFields(line){
@@ -750,7 +750,7 @@ function options(line,op,item){
  $('splitFields').hidden=op!=='split'||!line.pool.length
  for(const key of Object.keys(services)){
  const sel=form.elements.namedItem(key)
- sel.replaceChildren(...targets(line).map(([value,text])=>new Option(text,value)))
+ sel.replaceChildren(...targets(line).filter(([t])=>key!=='udp'||!line.pool.some(x=>x.tag===t&&x.tcp_only)).map(([value,text])=>new Option(text,value)))
  sel.value=line.policy[key]||''
  }
  toggle($('customFields'),op!=='split')

@@ -109,7 +109,7 @@ def validate(url):
     return u
 
 
-def fetch(url):
+def fetch(url,limit=65536):
     u=validate(url)
     addresses=socket.getaddrinfo(u.hostname,443,type=socket.SOCK_STREAM)
     for item in addresses:
@@ -133,8 +133,8 @@ def fetch(url):
         c.request('GET',(u.path or '/')+('?'+u.query if u.query else ''))
         res=c.getresponse()
         g.require(res.status==200,'下载失败')
-        data=res.read(65537)
-        g.require(0<len(data)<=65536,'订阅大小错误')
+        data=res.read(limit+1)
+        g.require(0<len(data)<=limit,'订阅大小错误')
         return data.decode('utf-8-sig')
     finally:
         c.close()
@@ -146,9 +146,19 @@ def sync():
         return
     failed=False
     for name,url in json.loads(read_private(file)).items():
-        g.require(re.fullmatch(r'iwan[0-9]{1,4}|rules:[a-z][a-z0-9_]{0,23}',name),'标识错误')
+        g.require(re.fullmatch(r'iwan[0-9]{1,4}|rules:[a-z][a-z0-9_]{0,23}|set:[a-z0-9][a-z0-9_-]{0,62}',name),'标识错误')
         try:
-            if name.startswith('rules:'):
+            if name.startswith('set:'):
+                import policytools
+                tag=name[4:]
+                text=fetch(url,8*1024**2)
+                with tempfile.TemporaryDirectory() as temp:
+                    source=Path(temp)/'public.txt'
+                    source.write_text(text)
+                    digest=policytools.install_set(tag,source,'/usr/local/bin/sing-box',publish=False)
+                result=login.request('/api/set-apply',dict(tag=tag,digest=digest,
+                    source_id=hashlib.sha256(url.encode()).hexdigest()))
+            elif name.startswith('rules:'):
                 text=fetch(url['url'])
                 g.require(text.strip(),'拒绝空规则文件')
                 result=login.request('/api/user-sync',dict(uid=name[6:],epoch=url['epoch'],text=text,source_id=hashlib.sha256(url['url'].encode()).hexdigest()))
@@ -241,6 +251,94 @@ def mtu_search(ceiling,probe):
         else:
             ceiling=mid-1
     return low
+
+
+def test_path(entry,addr,port,binary):
+    """Fixed target via a single existing SS listener. No local fallback outbound."""
+    import secrets,statistics
+    with socket.socket() as listener:
+        listener.bind(('127.0.0.1',0))
+        local=listener.getsockname()
+    inbound=dict(type='direct',listen=local[0],listen_port=local[1],override_address=addr,override_port=port)
+    server={'0.0.0.0':'127.0.0.1','::':'::1'}.get(entry['listen'],entry['listen'])
+    outbound=dict(type='shadowsocks',server=server,server_port=entry['listen_port'],
+                  password=entry['password'],method=entry['method'])
+    cfg=dict(log=dict(disabled=True),inbounds=[inbound],outbounds=[outbound])
+    result={'tcp_echo':False,'udp_sent':10,'udp_replies':0,'udp_mean_ms':None,'udp_jitter_ms':None}
+    with tempfile.TemporaryDirectory(dir='/dev/shm') as d:
+        path=Path(d)/'verify.json'
+        g.save(path,json.dumps(cfg))
+        g.check_config(binary,path)
+        proc=subprocess.Popen([binary,'run','-c',path],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        try:
+            for _ in range(100):
+                g.require(proc.poll() is None,'检测进程退出')
+                try:
+                    client=socket.create_connection(local,timeout=3)
+                    break
+                except ConnectionRefusedError:
+                    time.sleep(.03)
+            else:
+                raise ValueError('本机代理启动失败')
+            with client:
+                nonce=secrets.token_bytes(32)
+                try:
+                    client.sendall(nonce)
+                    data=b''
+                    while len(data)<32:
+                        more=client.recv(32-len(data))
+                        if not more:
+                            break
+                        data+=more
+                    result['tcp_echo']=data==nonce
+                except OSError:
+                    pass
+            samples=[]
+            with socket.socket(type=socket.SOCK_DGRAM) as udp:
+                udp.connect(local)
+                for _ in range(result['udp_sent']):
+                    nonce=secrets.token_bytes(32)
+                    started=time.monotonic()
+                    try:
+                        udp.send(nonce)
+                        while True:
+                            remain=1-(time.monotonic()-started)
+                            if remain<=0:
+                                break
+                            udp.settimeout(remain)
+                            if udp.recv(256)==nonce:
+                                samples.append((time.monotonic()-started)*1000)
+                                break
+                    except OSError:
+                        pass
+                    time.sleep(.1)
+            g.require(proc.poll() is None,'检测进程退出')
+            result['udp_replies']=len(samples)
+            if samples:
+                result['udp_mean_ms']=round(statistics.mean(samples),2)
+            if len(samples)>1:
+                result['udp_jitter_ms']=round(statistics.mean(abs(a-b) for a,b in zip(samples,samples[1:])),2)
+            return result
+        finally:
+            g.terminate(proc)
+
+
+def verify_path():
+    name=input('选择一条已就绪的线路，如 iwan0：').strip()
+    g.require(re.fullmatch(r'iwan[0-9]{1,4}',name) and g.ready(name),'专线接口未就绪')
+    cfg=json.loads(read_private(g.ROOT/(name+'.json')))
+    choices=[i for i in cfg['inbounds'] if i['type']=='shadowsocks']
+    for i,entry in enumerate(choices):
+        print(i+1,entry['tag'],entry['listen_port'])
+    chosen=choices[g.number(input('选择主入口或固定出口对应的序号：'),1,len(choices))-1]
+    dest=ipaddress.ip_address(input('自有 TCP 和 UDP 原样回显服务的公网 IP：').strip())
+    g.require(dest.is_global and not dest.is_multicast and not dest.is_reserved and
+              not getattr(dest,'ipv4_mapped',None) and '%' not in str(dest),'需要公网 IP')
+    port=g.number(input('回显端口（两种协议共用）：'),1024,65535)
+    result=test_path(chosen,str(dest),port,'/usr/local/bin/sing-box')
+    print(json.dumps(result))
+    print('回显仅反映本次所选端口与目标的往返情况。超时也可能由服务或防火墙造成。')
+    g.require(result['tcp_echo'] and result['udp_replies']==result['udp_sent'],'回显不完整')
 
 
 def diagnose():
@@ -394,15 +492,23 @@ def vault():
 def main():
     os.umask(0o077)
     g.require(os.geteuid()==0,'仅限管理员')
-    action=sys.argv[1] if len(sys.argv)>1 else input('login 登录 / status 状态 / diagnose 单线 MTU / alerts 通知 / source 配订阅 / rules 远程规则 / sync 更新 / backup 备份 / restore 恢复 / otp 二次验证 / timer 开启定时 / off 关闭定时 / https 配置证书 / uninstall 停用卸载\n选择：').strip()
+    action=sys.argv[1] if len(sys.argv)>1 else input('login 登录 / status 状态 / verify 单线回显 / diagnose 单线 MTU / alerts 通知 / source 配订阅 / rules 远程规则 / sync 更新 / backup 备份 / restore 恢复 / otp 二次验证 / timer 开启定时 / off 关闭定时 / https 配置证书 / uninstall 停用卸载\n选择：').strip()
     if action=='vault':
         vault()
+    elif action=='set-feed':
+        tag=sys.argv[2]
+        url=getpass.getpass('仅限公开域名和网段，每行一项。更新会重启引用此规则集的线路代理。可信 HTTPS 地址（留空解绑）：')
+        if url:
+            validate(url)
+        login.request('/api/set-feed',dict(tag=tag,url=url))
     elif action=='ruleset':
         import policytools
         tag,path=sys.argv[2:]
         print(policytools.install_set(tag,Path(path),'/usr/local/bin/sing-box'))
     elif action=='login':
         login.run()
+    elif action=='verify':
+        verify_path()
     elif action=='diagnose':
         diagnose()
     elif action=='alerts':

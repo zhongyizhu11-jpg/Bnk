@@ -124,13 +124,17 @@ def catalog():
     return json.loads(f.read_text()) if f.exists() else {}
 
 
-def bind_sets(cfg):
+def bind_sets(cfg,previous=None,refresh=False):
     route=cfg['route']
     tags=sorted(set(t for rule in route['rules'] for t in references(rule)))
     if not tags:
         route.pop('rule_set',None)
         return
     index=catalog()
+    if previous and refresh is not True:
+        for old in previous['route'].get('rule_set',[]):
+            if old['tag']!=refresh:
+                index[old['tag']]=Path(old['path']).stem
     g.require(len(tags)<=32,'最多引用 32 个规则集')
     entries=[]
     for tag in tags:
@@ -142,7 +146,7 @@ def bind_sets(cfg):
     route['rule_set']=entries
 
 
-def install_set(tag,source,binary):
+def install_set(tag,source,binary,publish=True):
     """Root CLI only. Publish immutable public data. Old configs keep their exact object."""
     g.require(re.fullmatch('[a-z0-9][a-z0-9_-]{0,62}',tag),'规则集名称错误')
     g.require(source.is_file() and 0<source.stat().st_size<=32*1024**2,'规则集最大 32 MiB')
@@ -173,11 +177,8 @@ def install_set(tag,source,binary):
         digest=hashlib.sha256(path.read_bytes()).hexdigest()
         path.chmod(0o644)
         path.replace(SETS/(digest+'.srs'))
-        index=catalog()
-        index[tag]=digest
-        file=Path(tmp)/'catalog.json'
-        g.save(file,json.dumps(index))
-        file.replace(SETS/file.name)
+        if publish:
+            publish_set(tag,digest)
     return digest
 
 
@@ -284,3 +285,17 @@ def inspect_rules(data,cfg,binary):
         elif hit is None:
             unknown.append(i)
     return dict(matches=matches,unknown=unknown,warnings=warnings,count=count)
+
+
+def publish_set(tag,digest):
+    import fcntl
+    g.require(re.fullmatch('[a-z0-9][a-z0-9_-]{0,62}',tag) and re.fullmatch('[a-f0-9]{64}',digest),'标识错误')
+    path=SETS/(digest+'.srs')
+    g.require(path.is_file() and not path.is_symlink() and hashlib.sha256(path.read_bytes()).hexdigest()==digest,'文件校验失败')
+    with (SETS/'.lock').open('a') as guard,tempfile.TemporaryDirectory(dir=SETS) as tmp:
+        fcntl.flock(guard,fcntl.LOCK_EX)
+        index=catalog()
+        index[tag]=digest
+        file=Path(tmp)/'catalog.json'
+        g.save(file,json.dumps(index))
+        file.replace(SETS/file.name)

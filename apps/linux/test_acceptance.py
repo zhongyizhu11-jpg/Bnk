@@ -61,6 +61,8 @@ class Acceptance(unittest.TestCase):
                 if kind in ('socks4','http','https','ssh'):
                     with self.assertRaises(ValueError):
                         self.call('hops',hops={'exit':self.tag})
+                    with self.assertRaises(ValueError):
+                        self.call('split',custom='',policy={'udp':self.tag})
         self.call('import',text='https://account:pass@9.9.9.9:443?sni=example.org#test')
         self.assertEqual(self.line()['pool'][-1]['kind'],'https')
 
@@ -87,6 +89,14 @@ class Acceptance(unittest.TestCase):
         self.assertEqual(self.line()['sets'],['geosite-media'])
         r=self.call('inspect-rules',custom=text,domain='test2.example.org',network='tcp')
         self.assertEqual([x['line'] for x in r['matches']],[1,2,3])
+        file.write_text('DOMAIN-SUFFIX,new.example.org\n')
+        fresh=p.install_set('geosite-media',file,self.sb)
+        def active():
+            return Path(self.s.deployed('iwan0')['route']['rule_set'][0]['path']).stem
+        self.call('monitor',control_port='auto')
+        self.assertEqual(active(),digest)
+        self.call('rebind')
+        self.assertEqual(active(),fresh)
         self.call('preset-save',key='方案1')
         self.assertEqual(self.call('preset-read',key='方案1')['custom'],text)
         self.call('preset-remove',key='方案1')
@@ -130,3 +140,21 @@ class Acceptance(unittest.TestCase):
             self.s.act('maintenance',dict(action='run'))
         with self.assertRaises(ValueError):
             panel.maintenance('restart')
+
+    def test_set_update_versions(self):
+        import hashlib
+        path=self.root/'public.txt'
+        path.write_text('DOMAIN,one.example.org\n')
+        a=p.install_set('alpha',path,self.sb)
+        p.install_set('beta',path,self.sb)
+        self.call('split',custom='RULE-SET,alpha,exit\nRULE-SET,beta,REJECT',policy={})
+        path.write_text('DOMAIN,two.example.org\n')
+        b=p.install_set('beta',path,self.sb)
+        url='https://feed.example.org/public'
+        self.call('set-feed',tag='alpha',url=url)
+        args=dict(tag='alpha',source_id=hashlib.sha256(url.encode()).hexdigest(),digest=b)
+        with self.assertRaises(ValueError):
+            self.call('set-apply',**dict(args,source_id='stale'))
+        self.assertEqual(self.call('set-apply',**args)['added'],1)
+        self.assertEqual(self.call('set-apply',**args)['added'],0)
+        self.assertEqual([Path(x['path']).stem for x in self.s.deployed('iwan0')['route']['rule_set']],[b,a])

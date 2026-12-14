@@ -99,7 +99,18 @@ jobs:
           login.request('/api/balance',dict(name='iwan0',balance=dict(tcp=2,udp=11)))
           login.request('/api/monitor',dict(name='iwan0',control_port='auto'))
           assert login.state()[0]['balance']['udp']==11
-          user=dict(uid='ci',port=31081,control=31082,paths=['iwan0'],rules='',final='iwan0')
+          import policytools,hashlib,tempfile
+          from pathlib import Path
+          url='https://example.org/public.txt'
+          login.request('/api/set-feed',dict(tag='media',url=url))
+          with tempfile.TemporaryDirectory() as d:
+              source=Path(d)/'public.txt'
+              source.write_text('DOMAIN,example.org\n')
+              digest=policytools.install_set('media',source,'/usr/local/bin/sing-box',publish=False)
+              login.request('/api/set-apply',dict(tag='media',digest=digest,source_id=hashlib.sha256(url.encode()).hexdigest()))
+              assert policytools.catalog()['media']==digest
+          login.request('/api/set-feed',dict(tag='media',url=''))
+          user=dict(uid='ci',port=31081,control=31082,paths=['iwan0'],rules='RULE-SET,media,iwan0',final='iwan0')
           login.request('/api/user-save',user)
           login.request('/api/user-start',user)
           for _ in range(15):
