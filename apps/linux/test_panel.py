@@ -680,6 +680,22 @@ srpassword=test-secret
         finally:
             c.close()
 
+    def test_dashboard_isolated_node(self):
+        self.s.act('create',self.sample)
+        self.s.act('create',dict(ALT,public=self.sample['public'],listen='127.0.0.1'))
+        first,second=inventory(self.root)
+        params=dict(name=second['name'])
+        for op in ('/api/node-link','/api/traffic'):
+            self.assertEqual(self.call(op,params,auth=False)[0],401)
+            self.assertNotEqual(self.call(op,params,admin=False)[0],200)
+            self.assertEqual(self.call(op,dict(name='iwan88'))[0],400)
+        result=json.loads(self.call('/api/node-link',params)[1])
+        self.assertEqual(result,dict(link=render([second],'links').strip()))
+        self.assertNotIn(first['name'],result['link'])
+        self.assertNotIn(result['link'],self.call('/api/state',{})[1])
+        with patch('panel.counters',return_value=[123,456]):
+            self.assertEqual(json.loads(self.call('/api/traffic',params)[1]),{'traffic':[123,456]})
+
     def test_access(self):
         self.assertEqual(self.call('/api/state',{},auth=False)[0],401)
         self.assertEqual(self.call('/api/state',{},host='invalid')[0],403)
