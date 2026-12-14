@@ -334,7 +334,7 @@ def vault():
     g.require(not subprocess.check_output(['systemctl','list-units','--state=active,activating,deactivating',
         '--no-legend','iwan-*.service','iwan-*.timer'],text=True).strip(),'请先停止网关服务和定时器')
     g.require(not any(p.is_symlink() or not p.is_file() or not re.fullmatch(FILES,p.name)
-                      for p in g.ROOT.iterdir()),'配置目录有未识别文件或正在写入')
+                      for p in g.ROOT.iterdir() if not (p.name=='admin.sock' and p.is_socket() and not p.is_symlink())),'配置目录有未识别文件或正在写入')
     print('将用本机 systemd 密钥加密配置。请离线保存备份和独立备份密钥。')
     g.require(input('输入 ENCRYPT 确认：')=='ENCRYPT','已取消')
     backup()

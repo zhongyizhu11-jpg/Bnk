@@ -117,7 +117,7 @@ jobs:
           sudo test -f /etc/iwan-gateway/admin.key
           sudo test ! -e /usr/local/lib/iwan-gateway/panel.py
       - name: Package gateway without credentials or third party executables
-        run: tar czf "$RUNNER_TEMP/iwan-linux-gateway.tar.gz" engine README.md *.py *.sh panel.html iwan-*.service iwan-maintenance.timer
+        run: tar czf "$RUNNER_TEMP/iwan-linux-gateway.tar.gz" engine README.md *.py *.sh panel.html iwan-*.service iwan-*.timer
       - uses: actions/upload-artifact@v6
         with:
           name: linux-gateway

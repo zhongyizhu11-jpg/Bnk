@@ -145,6 +145,8 @@ def build(data,lines,prev=None):
     api=dict(external_controller=f'127.0.0.1:{control}',secret=secrets.token_urlsafe(32))
     cfg=dict(log=dict(disabled=True),inbounds=[incoming],outbounds=outs,
              route=dict(rules=rules,final=final),experimental=dict(clash_api=api))
+    import policytools
+    policytools.bind_sets(cfg)
     return dict(uid=uid,node=node,allow=allow,remote=remote,mode=mode,primary=primary,config=cfg,control=control,paths=paths,game=game,
                 rules=data['rules'],expires=g.number(data.get('expires',0),0,4102444800),
                 quota=g.number(data.get('quota',0),0,10**7),epoch=prev['epoch'] if prev else secrets.token_hex(8))
