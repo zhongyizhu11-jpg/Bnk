@@ -52,7 +52,7 @@ def render(nodes, fmt, profiles=None, configs=None):
             config['inbounds']=[dict(type='tun',address=['172.19.0.1/30','fdfe:dcba:9876::1/126'],auto_route=True)]
             config['dns']=dict(servers=[dict(type='https',tag='secure',server='1.1.1.1',
                                   tls=dict(server_name='cloudflare-dns.com'),detour='gateway')],final='secure')
-            config['route']=dict(rules=[dict(port=53,action='hijack-dns')],final='gateway')
+            config['route']=dict(auto_detect_interface=True,rules=[dict(port=53,action='hijack-dns')],final='gateway')
             if fmt=='singfake':
                 config['dns']['servers'].append(dict(type='fakeip',tag='virtual',
                     inet4_range='198.18.0.0/15',inet6_range='2001:2::/48'))

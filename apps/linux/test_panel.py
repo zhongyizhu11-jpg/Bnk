@@ -708,6 +708,8 @@ srpassword=test-secret
             if fmt in ('stash','mihomo','provider'):
                 self.assertEqual(yaml.safe_load(doc)['proxies'],nodes)
             if fmt in ('outbounds','singbox','singfake'):
+                if fmt != 'outbounds':
+                    self.assertIs(json.loads(doc)['route']['auto_detect_interface'], True)
                 f=self.root/'check.json'
                 f.write_text(doc)
                 subprocess.run([self.s.binary,'check','-c',f],check=True)

@@ -1,5 +1,7 @@
 """Loopback-only DoH/DoT/DoQ with a short-lived CA and negative hostname tests."""
 import asyncio
+import json
+import os
 import socket
 import ssl
 import struct
@@ -12,7 +14,7 @@ from aioquic.asyncio import serve
 from aioquic.quic.configuration import QuicConfiguration
 import gateway
 import panel
-from test_chain import Loopback,LOCAL
+from test_chain import LOCAL
 
 QUESTION=b'\x04test\x07invalid\0\0\1\0\1'
 QUERY=struct.pack('!6H',4711,256,1,0,0,0)+QUESTION
@@ -21,11 +23,7 @@ IP=socket.inet_aton('192.0.2.157')
 
 async def main():
     with ExitStack() as stack:
-        run=Loopback()
-        run.tmp=tempfile.TemporaryDirectory()
-        stack.callback(run.tmp.cleanup)
-        stack.callback(run.doCleanups)
-        folder=Path(run.tmp.name)
+        folder=Path(stack.enter_context(tempfile.TemporaryDirectory()))
         key,cert=folder/'key',folder/'cert'
         subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1',
             '-subj','/CN=local.invalid','-addext','subjectAltName=DNS:local.invalid',
@@ -74,22 +72,38 @@ async def main():
                 upstream=dns['servers'][0]
                 upstream['server']=LOCAL
                 upstream['tls']['certificate_path']=str(cert)
+                trace=folder/f'{kind}-{valid}.log'
                 gateway_config=dict(inbounds=[dict(type='direct',listen=LOCAL,listen_port=addr)],
-                    dns=dns,log=dict(disabled=True),route=dict(rules=[dict(action='hijack-dns')]))
-                proc=await asyncio.to_thread(run.start_core,gateway_config,addr)
-                await asyncio.sleep(.16)  # TCP listener can start slightly before UDP.
+                    dns=dns,log=dict(level='debug',output=str(trace)),route=dict(rules=[dict(action='hijack-dns')]))
+                path=folder/f'{kind}-{valid}.json'
+                gateway.save(path,json.dumps(gateway_config))
+                proc=subprocess.Popen([os.environ['SING_BOX'],'run','-c',path])
+                stack.callback(gateway.terminate,proc)
+                # Listeners can bind before the resolver finishes starting.
+                # Do not inject a separate TCP connection into this DNS test.
+                for _ in range(100):
+                    if trace.exists() and 'sing-box started' in trace.read_text():
+                        break
+                    if proc.poll() is not None:
+                        raise RuntimeError(f'{kind}: core exited before UDP startup')
+                    await asyncio.sleep(.03)
+                else:
+                    raise RuntimeError(f'{kind}: core did not finish startup')
                 loop=asyncio.get_running_loop()
                 with socket.socket(type=socket.SOCK_DGRAM) as client:
                     client.setblocking(False)
                     seen.clear()
                     await loop.sock_sendto(client,QUERY,(LOCAL,addr))
                     try:
-                        answer=await asyncio.wait_for(loop.sock_recv(client,4096),4 if valid else 1.5)
+                        answer=await asyncio.wait_for(loop.sock_recv(client,4096),10 if valid else 2)
                     except asyncio.TimeoutError:
                         answer=b''
                     if valid:
-                        assert answer[:2]==QUERY[:2] and answer.endswith(IP) and seen==[kind],(kind,seen,answer)
+                        assert answer[:2]==QUERY[:2] and answer.endswith(IP) and seen==[kind],(kind,seen,answer,trace.read_text()[-1200:])
                     else:
+                        # A lost datagram cannot count as a certificate rejection.
+                        errors=trace.read_text()
+                        assert 'failed to verify certificate' in errors and 'wrong.invalid' in errors, errors[-1200:]
                         assert not seen and (not answer or int.from_bytes(answer[6:8],'big')==0)
                     print(kind,'validated response' if valid else 'rejected wrong hostname',flush=True)
                 await asyncio.to_thread(gateway.terminate,proc)
