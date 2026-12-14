@@ -1,6 +1,6 @@
 # iWAN 网关与移动客户端
 
-[Beta 6 下载与安装](https://github.com/zhongyizhu11-jpg/Bnk/releases/tag/linux-v0.4.0-beta.6) · [Linux 管理手册](apps/linux/README.md) · [Android ARM64 和 x86_64](apps/android/README.md) · [iOS 本地签名](Signing/README.md)
+[当前 Linux 安装包](https://github.com/zhongyizhu11-jpg/Bnk/tree/gateway-install/dist/linux) · [验证记录与面板截图](docs/gateway/README.md) · [历史测试包](https://github.com/zhongyizhu11-jpg/Bnk/releases/tag/linux-v0.4.0-beta.6) · [Linux 管理手册](apps/linux/README.md) · [Android ARM64 和 x86_64](apps/android/README.md) · [iOS 本地签名](Signing/README.md)
 
 手机通过加密代理连接自有 Linux VPS，VPS 运行派网授权客户端。手机只保存网关的代理配置，派网账号留在 VPS。可给不同用户单独发放订阅。
 
@@ -21,7 +21,7 @@
 |---|---|---|---|
 | ![新增线路](docs/beta6/preset.png) | ![落地调度](docs/beta6/balance.png) | ![实时连接](docs/beta6/flows.png) | ![导入方式](docs/beta6/mobile-import.png) |
 
-Beta 6 用于测试。真实派网认证、手机实机、跨网恢复、游戏表现及端到端 DNS 防泄漏仍需在实际部署环境中验证。
+当前主分支供部署验证，历史测试包未包含后续的多级编排、规则集及主机凭据加密。真实派网认证、手机实机、跨网恢复、游戏表现及端到端 DNS 防泄漏仍需在实际部署环境中验证。
 
 # iWAN Mobile 研究工程
 基于 https://github.com/SagerNet/sing-box-for-apple 提交 00bfe02b2529275b349a2e74f8fff9e672ecfb81 修改，遵守原 GPL-3.0-or-later，见 LICENSE。Frameworks/Runestone 来自 https://github.com/nekohasekai/Runestone 提交 baeb3cbf8332d26b4f7b4c175a01f288ebbf3e7f，保留原许可。保留上游 README 和各平台目录。本项目与派网无官方关联。2026-12-13 修改了 NewProfileView、NewProfileViewModel、项目显示名和标识，新增配置检查及本地构建、签名脚本。
