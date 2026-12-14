@@ -13,9 +13,14 @@ static int probe(int type) {
     char buf[16]={0};
     alarm(10);
     if (fd<0 || connect(fd,(struct sockaddr*)&remote,sizeof(remote)) ||
-        send(fd,request,7,0)!=7 || recv(fd,buf,sizeof(buf),MSG_WAITALL)!=10 ||
-        memcmp(buf,"ok:",3) || memcmp(buf+3,request,7)) {
+        send(fd,request,7,0)!=7) {
         perror(request);
+        return 1;
+    }
+    ssize_t n=recv(fd,buf,10,MSG_WAITALL);
+    if (n!=10 || memcmp(buf,"ok:",3) || memcmp(buf+3,request,7)) {
+        fprintf(stderr,"%s invalid reply (%zd bytes)\n",request,n);
+        if (n<0) perror(request);
         return 1;
     }
     alarm(0);

@@ -12,8 +12,8 @@ jobs:
           persist-credentials: false
       - name: Verify distributed APK
         run: |
-          curl -fsSL --retry 3 https://raw.githubusercontent.com/zhongyizhu11-jpg/Bnk/834ce34c3c5dfc04c3cc48eb824cefd9ebfab3bb/dist/linux/iwan-android.apk -o gateway.apk
-          echo '4ee65a1d4e3307ddd00198e9a2fbc546d6347a370c5a951e29514889f62865e2  gateway.apk' | sha256sum -c
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/zhongyizhu11-jpg/Bnk/fbcaf169556860bb86fa7ab4ead8ae0e6c413aab/dist/linux/iwan-android.apk -o gateway.apk
+          echo '3fd2dce9e4c5d3be59fb3830eba5dd1fdb6b6ce5cfc5ce9a127bce133ab1f6b3  gateway.apk' | sha256sum -c
           "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)" verify --verbose gateway.apk
       - name: Install and import a local test profile
         run: |

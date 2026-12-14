@@ -45,7 +45,13 @@ if 'com.android.vpndialogs' not in adb('dumpsys','activity','activities'):
     time.sleep(2)
 assert 'com.android.vpndialogs' in adb('dumpsys','activity','activities')
 find('button1')
-time.sleep(5)
+for _ in range(30):
+    if '172.19.0.1/30' in adb('ip','addr'):
+        break
+    time.sleep(.5)
+else:
+    raise RuntimeError('VPN address missing')
+time.sleep(3)
 try:
     print(adb('/data/local/tmp/bnk-probe'))
 except subprocess.SubprocessError:
