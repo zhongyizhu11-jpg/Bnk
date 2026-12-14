@@ -96,6 +96,32 @@ def stash(nodes):
     return ''.join(f'{k}: '+json.dumps(v,ensure_ascii=False)+'\n' for k,v in obj.items())
 
 
+PROTECTED=r'(?:iwan[0-9]{1,4}\.(?:conf|json)|user-[a-z][a-z0-9_]{0,23}\.json|nodes\.json|Stash\.yaml|sources\.json|profiles\.json|\.pending|feed\.key|otp\.key)'
+
+
+def credential(name,content,encrypt):
+    require(re.fullmatch(PROTECTED,name),'未知凭据类型')
+    label='transaction' if name=='.pending' else name
+    args=['systemd-creds','--name='+label]
+    args+=['--with-key=host','encrypt'] if encrypt else ['decrypt']
+    proc=subprocess.run(args+['-','-'],input=content.encode(),capture_output=True,timeout=15)
+    require(proc.returncode==0 and proc.stdout,'系统凭据操作失败')
+    return proc.stdout.decode()
+
+
+def protected(path):
+    return bool(re.fullmatch(PROTECTED,path.name)) and (path.parent/'.vault').exists()
+
+
+def encode(path,value):
+    return credential(path.name,value,True) if protected(path) else value
+
+
+def read(path):
+    raw=path.read_text()
+    return credential(path.name,raw,False) if protected(path) else raw
+
+
 def save(file, text):
     with file.open('x',encoding='utf-8') as f:
         os.fchmod(f.fileno(),0o600)

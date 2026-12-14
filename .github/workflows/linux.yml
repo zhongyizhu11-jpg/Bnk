@@ -33,10 +33,11 @@ jobs:
           python3 -B test_chain.py
           python3 -B smoke_dns.py
           export IWAN_ENGINE="$RUNNER_TEMP/iwan-engine"
-          curl -fsSL --retry 3 https://raw.githubusercontent.com/zhongyizhu11-jpg/Bnk/a004a0b673218abb92040de6b690d83ac07ef53e/dist/engine/iwan-engine-amd64 -o "$IWAN_ENGINE"
-          echo "f06dddb3f62a86c7d1162c868e7411bcf3e9470f09885f4f816e99e0e7bc544f  $IWAN_ENGINE" | sha256sum -c
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/zhongyizhu11-jpg/Bnk/95d828ebe16baae15a793f437a9f89a366daedde/dist/engine/iwan-engine-amd64 -o "$IWAN_ENGINE"
+          echo "2073c1ccea1ff4cb2f56d801b7d831318ca2e87af8c00a862090f2eb44bd4a94  $IWAN_ENGINE" | sha256sum -c
           chmod 755 "$IWAN_ENGINE"
           python3 -B -m unittest -v test_engine
+          python3 -B -m unittest -v test_acceptance
           mkdir -p "$RUNNER_TEMP/units"
           sed 's@/usr/local/lib/iwan-gateway/sdwand@/usr/bin/true@' iwan-tunnel@.service > "$RUNNER_TEMP/units/iwan-tunnel@.service"
           cp iwan-panel.service iwan-proxy@.service "$RUNNER_TEMP/units/"
@@ -69,7 +70,10 @@ jobs:
           sudo /usr/local/sbin/iwan-ops backup
           sudo /usr/local/sbin/iwan-ops status
           sudo systemd-analyze verify /etc/systemd/system/iwan-user@.service /etc/systemd/system/iwan-maintenance.service /etc/systemd/system/iwan-maintenance.timer
-          sudo systemctl restart iwan-panel
+          sudo systemctl stop iwan-panel
+          printf 'ENCRYPT\n' | sudo /usr/local/sbin/iwan-ops vault
+          sudo test -f /etc/iwan-gateway/.vault
+          sudo systemctl start iwan-panel
           sudo /usr/bin/python3 -IB -c 'import sys; sys.path.insert(0,"/usr/local/lib/iwan-gateway"); import login; assert login.state()==[]'
           sudo /usr/bin/python3 -IB - <<'PYUSER'
           import sys,time,secrets,base64
@@ -100,6 +104,9 @@ jobs:
           login.request('/api/user-delete',user)
           assert not login.request('/api/state',{})['users']
           PYUSER
+          sudo systemd-creds decrypt --name=iwan0.conf /etc/iwan-gateway/iwan0.conf - | grep -q '^username=ci$'
+          sudo systemd-creds decrypt --name=iwan0.json /etc/iwan-gateway/iwan0.json - | grep -q 'iwan_pool'
+          sudo systemd-analyze verify iwan-proxy@iwan0.service iwan-tunnel@iwan0.service
           snapshot=$(sudo find /var/backups/iwan-gateway -name 'backup-*.enc' | head -1)
           sudo systemctl stop iwan-panel
           printf 'RESTORE\n' | sudo /usr/local/sbin/iwan-ops restore "$snapshot"

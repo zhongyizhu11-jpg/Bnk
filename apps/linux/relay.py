@@ -38,6 +38,12 @@ def condition(kind,value,logical=True):
     if kind=='DOMAIN-REGEX':
         return dict(domain_regex=value)  # Go RE2 is checked by sing-box before commit.
     value=value.lower()
+    if kind in ('RULE-SET','GEOIP','GEOSITE','IP-ASN'):
+        if kind=='IP-ASN':
+            value=str(g.number(value.removeprefix('as'),1,4294967295))
+        tag={'RULE-SET':'','GEOIP':'geoip-','GEOSITE':'geosite-','IP-ASN':'asn-'}[kind]+value
+        g.require(re.fullmatch('[a-z0-9][a-z0-9_-]{0,62}',tag),'规则集名称错误')
+        return dict(rule_set=tag)
     if kind=='DOMAIN-KEYWORD':
         return dict(domain_keyword=value)
     if kind in ('DOMAIN','DOMAIN-SUFFIX'):
@@ -65,7 +71,7 @@ def condition(kind,value,logical=True):
 
 
 def needs_sniff(rule):
-    return any(k.startswith('domain') or k=='protocol' for k in rule) or any(
+    return 'rule_set' in rule or any(k.startswith('domain') or k=='protocol' for k in rule) or any(
         needs_sniff(child) for child in rule.get('rules',[]))
 
 
@@ -317,7 +323,7 @@ def supervise(user,binary):
     base=initial.get('used',0)
     if not valid(user,dict(used=base)):
         return
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory(dir='/dev/shm' if os.environ.get('IWAN_USER_FILE') else None) as d:
         cfg=Path(d)/'config.json'
         g.save(cfg,json.dumps(manual_config(user)))
         p=subprocess.Popen([binary,'run','-c',str(cfg)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
@@ -355,5 +361,5 @@ def supervise(user,binary):
 
 if __name__=='__main__':
     os.umask(0o077)
-    supervise(json.loads((Path(os.environ['CREDENTIALS_DIRECTORY'])/'relay.json').read_text()),
+    supervise(json.loads((Path(os.environ['CREDENTIALS_DIRECTORY'])/os.environ.get('IWAN_USER_FILE','relay.json')).read_text()),
               '/usr/local/bin/sing-box')

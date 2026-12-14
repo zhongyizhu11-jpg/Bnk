@@ -26,7 +26,7 @@
 
 ### 编译与复核
 
-单文件脚本自动按架构下载并校验独立调度核心。没有开启调度的线路继续用原版 sing-box。自行部署时在完整仓库的 apps/linux/engine 运行 `bash build.sh`，将本机架构的产物以 0755 权限安装在 /usr/local/lib/iwan-gateway/iwan-engine。独立 [调度核心完整源码](https://raw.githubusercontent.com/zhongyizhu11-jpg/Bnk/a004a0b673218abb92040de6b690d83ac07ef53e/dist/engine/engine-source.tar.gz) 包含依赖和许可证，可离线编译。使用 Go 1.24.6。请遵守上游许可证，派网客户端由安装器从官方地址另行下载。
+单文件脚本自动按架构下载并校验独立调度核心。没有开启调度的线路继续用原版 sing-box。自行部署时在完整仓库的 apps/linux/engine 运行 `bash build.sh`，将本机架构的产物以 0755 权限安装在 /usr/local/lib/iwan-gateway/iwan-engine。独立 [调度核心完整源码](https://raw.githubusercontent.com/zhongyizhu11-jpg/Bnk/95d828ebe16baae15a793f437a9f89a366daedde/dist/engine/engine-source.tar.gz) 包含依赖和许可证，可离线编译。使用 Go 1.24.6。请遵守上游许可证，派网客户端由安装器从官方地址另行下载。
 
 运行全套测试需设置 SING_BOX 和 IWAN_ENGINE 为对应可执行文件路径，再执行 `python3 -B -m unittest -q`。test_engine 对 18 种算法逐一通过两个本机落地发送 TCP 和 UDP，核对来源、选择结果、主备故障和加密备份恢复。未设置 IWAN_ENGINE 时跳过这部分。测试没有使用生产派网账号。
 

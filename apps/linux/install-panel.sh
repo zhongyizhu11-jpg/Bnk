@@ -13,7 +13,7 @@ if systemctl is-active --quiet iwan-panel; then
   exit 1
 fi
 install -m 755 gateway.py /usr/local/lib/iwan-gateway/gateway.py
-install -m 644 landing.py relay.py panel.py panel.html subscriptions.py /usr/local/lib/iwan-gateway/
+install -m 644 landing.py policytools.py relay.py panel.py panel.html subscriptions.py /usr/local/lib/iwan-gateway/
 install -m 700 ops.py /usr/local/lib/iwan-gateway/ops.py
 install -m 700 login.py /usr/local/lib/iwan-gateway/login.py
 install -d -m 755 /usr/local/sbin

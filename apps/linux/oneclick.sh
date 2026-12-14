@@ -13,11 +13,11 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 fetch(){ curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 150 "$1" -o "$2"; }
 stage_engine(){
-  local base='https://raw.githubusercontent.com/zhongyizhu11-jpg/Bnk/a004a0b673218abb92040de6b690d83ac07ef53e/dist/engine'
+  local base='https://raw.githubusercontent.com/zhongyizhu11-jpg/Bnk/95d828ebe16baae15a793f437a9f89a366daedde/dist/engine'
   local hash
   case "$arch" in
-    amd64) hash=f06dddb3f62a86c7d1162c868e7411bcf3e9470f09885f4f816e99e0e7bc544f ;;
-    arm64) hash=d6a49a4be73e5760ff9a96d366542422b548ee1758e13966c3f3bc61e6252bda ;;
+    amd64) hash=2073c1ccea1ff4cb2f56d801b7d831318ca2e87af8c00a862090f2eb44bd4a94 ;;
+    arm64) hash=0e24cda75b63b6f8c827ccd35aa3ce259e923d5285741e9196b49b4b12a85a27 ;;
   esac
   fetch "$base/iwan-engine-$arch" "$tmp/engine"
   echo "$hash  $tmp/engine" | sha256sum -c -
@@ -41,7 +41,7 @@ if [[ $mode == --upgrade ]]; then
   stage_engine
   backup="$tmp/backup"
   mkdir "$backup"
-  files=(iwan-engine panel.py subscriptions.py panel.html relay.py landing.py ops.py gateway.py login.py)
+  files=(iwan-engine panel.py subscriptions.py panel.html relay.py landing.py policytools.py ops.py gateway.py login.py)
   for f in "${files[@]}"; do if [[ -f "$app/$f" ]]; then cp -p "$app/$f" "$backup/"; fi; done
   cp -p /etc/systemd/system/iwan-proxy@.service "$backup/"
   rollback(){

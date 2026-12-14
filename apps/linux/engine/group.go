@@ -28,12 +28,13 @@ import (
 )
 
 type options struct {
-	Tags     []string   `json:"outbounds"`
-	Weights  []int      `json:"weights"`
-	TCP      S.Mode     `json:"tcp"`
-	UDP      S.Mode     `json:"udp"`
-	Quality  [4]float64 `json:"quality"`
-	Cooldown int        `json:"cooldown"`
+	ResponseTimeout int        `json:"response_timeout,omitempty"`
+	Tags            []string   `json:"outbounds"`
+	Weights         []int      `json:"weights"`
+	TCP             S.Mode     `json:"tcp"`
+	UDP             S.Mode     `json:"udp"`
+	Quality         [4]float64 `json:"quality"`
+	Cooldown        int        `json:"cooldown"`
 }
 type group struct {
 	outbound.Adapter
@@ -50,16 +51,17 @@ type lane struct {
 	live  map[*flow]string
 }
 type path struct {
-	out                       adapter.Outbound
-	sample                    S.Sample
-	active                    int
-	count, failures, observed int64
-	misses                    int
-	until                     time.Time
+	sentBytes, receivedBytes, packetsOut, packetsIn atomic.Uint64
+	out                                             adapter.Outbound
+	sample                                          S.Sample
+	active                                          int
+	count, failures, observed                       int64
+	misses                                          int
+	until                                           time.Time
 }
 
 func newGroup(ctx context.Context, _ adapter.Router, _ log.ContextLogger, tag string, opts options) (adapter.Outbound, error) {
-	if tag != "balance" || len(opts.Tags) < 2 || len(opts.Tags) > 16 || len(opts.Tags) != len(opts.Weights) || opts.Cooldown < 0 || opts.Cooldown > 600 {
+	if opts.ResponseTimeout < 0 || opts.ResponseTimeout > 120 || tag != "balance" || len(opts.Tags) < 2 || len(opts.Tags) > 16 || len(opts.Tags) != len(opts.Weights) || opts.Cooldown < 0 || opts.Cooldown > 600 {
 		return nil, S.ErrInvalid
 	}
 	g := &group{Adapter: outbound.NewAdapter("iwan_pool", tag, []string{"tcp", "udp"}, opts.Tags), manager: service.FromContext[adapter.OutboundManager](ctx), opts: opts, pools: map[string]*lane{}}
@@ -123,7 +125,18 @@ func (g *group) report(l net.Listener) {
 			p.Lock()
 			for _, x := range p.paths {
 				row := map[string]any{"tag": x.sample.ID, "active": x.active, "flows": x.count, "errors": x.failures, "blocked": time.Now().Before(x.until)}
+				row["up"] = x.sentBytes.Load()
+				row["down"] = x.receivedBytes.Load()
+				row["samples"] = x.observed
+				if proto == "udp" {
+					row["datagrams_out"] = x.packetsOut.Load()
+					row["datagrams_in"] = x.packetsIn.Load()
+				}
+				if x.observed > 1 {
+					row["jitter_ms"] = math.Round(x.sample.Jitter*10) / 10
+				}
 				if x.observed > 0 {
+					row["latency_ms"] = math.Round(x.sample.Latency*10) / 10
 					row["first_ms"] = math.Round(x.sample.Response*10) / 10
 				}
 				data[proto] = append(data[proto], row)
@@ -186,7 +199,7 @@ func (g *group) reserve(ctx context.Context, network string, dest M.Socksaddr) (
 		if name == x.sample.ID {
 			x.active++
 			x.count++
-			f := &flow{l: p, x: x, release: release, start: now}
+			f := &flow{l: p, x: x, release: release, start: now, timeout: time.Duration(g.opts.ResponseTimeout) * time.Second}
 			digest := sha256.Sum256([]byte(network + "|" + md.Source.Addr.Unmap().String() + "|" + fmt.Sprint(md.Source.Port) + "|" + fmt.Sprint(md.Destination.Port)))
 			p.live[f] = hex.EncodeToString(digest[:16])
 			return f, nil
@@ -208,6 +221,10 @@ func (p *lane) refresh(measured string, now time.Time) error {
 }
 
 type flow struct {
+	timeout         time.Duration
+	timer           *time.Timer
+	unanswered      bool
+	closed          bool
 	l               *lane
 	x               *path
 	start           time.Time
@@ -217,15 +234,62 @@ type flow struct {
 	received        atomic.Int64
 }
 
+// Mark a silent flow once. Never replay application payloads or reroute live sessions.
+func (f *flow) wrote(n int, packet bool) {
+	if n <= 0 {
+		return
+	}
+	f.x.sentBytes.Add(uint64(n))
+	if packet {
+		f.x.packetsOut.Add(1)
+	}
+	if f.timeout == 0 || f.received.Load() > 0 {
+		return
+	}
+	f.l.Lock()
+	defer f.l.Unlock()
+	if f.closed || f.timer != nil || f.received.Load() > 0 {
+		return
+	}
+	f.timer = time.AfterFunc(f.timeout, func() {
+		f.l.Lock()
+		defer f.l.Unlock()
+		if !f.closed && f.received.Load() == 0 {
+			f.miss()
+		}
+	})
+}
+
+// Caller holds lane lock.
+func (f *flow) miss() {
+	if f.unanswered {
+		return
+	}
+	f.unanswered = true
+	x := f.x
+	x.failures++
+	x.misses++
+	x.sample.LossPercent = math.Min(99, .8*x.sample.LossPercent+20)
+	if x.misses >= 2 {
+		x.until = time.Now().Add(20 * time.Second)
+	}
+}
 func (f *flow) read(n int) {
 	if n <= 0 {
 		return
 	}
 	f.received.Add(int64(n))
+	f.x.receivedBytes.Add(uint64(n))
 	f.first.Do(func() {
 		elapsed := float64(time.Since(f.start)) / float64(time.Millisecond)
 		f.l.Lock()
 		defer f.l.Unlock()
+		if f.timer != nil {
+			f.timer.Stop()
+		}
+		if f.closed {
+			return
+		}
 		x := f.x
 		s := &x.sample
 		if x.observed > 0 {
@@ -249,6 +313,10 @@ func (f *flow) finish(failed bool) {
 	f.finished.Do(func() {
 		f.l.Lock()
 		defer f.l.Unlock()
+		f.closed = true
+		if f.timer != nil {
+			f.timer.Stop()
+		}
 		delete(f.l.live, f)
 		f.release()
 		x := f.x
@@ -258,12 +326,7 @@ func (f *flow) finish(failed bool) {
 			rate := float64(n) * 8 / math.Max(time.Since(f.start).Seconds(), .001) / 1e6
 			x.sample.Mbps = .8*x.sample.Mbps + .2*rate
 		} else if failed || f.sent.Load() > 0 {
-			x.failures++
-			x.misses++
-			x.sample.LossPercent = math.Min(99, .8*x.sample.LossPercent+20)
-			if x.misses >= 2 {
-				x.until = time.Now().Add(20 * time.Second)
-			}
+			f.miss()
 		}
 	})
 }
@@ -301,7 +364,9 @@ type stream struct {
 func (c *stream) Read(b []byte) (int, error) { n, e := c.Conn.Read(b); c.f.read(n); return n, e }
 func (c *stream) Write(b []byte) (int, error) {
 	c.f.sent.CompareAndSwap(0, time.Since(c.f.start).Nanoseconds()+1)
-	return c.Conn.Write(b)
+	n, e := c.Conn.Write(b)
+	c.f.wrote(n, false)
+	return n, e
 }
 func (c *stream) Close() error { c.f.finish(false); return c.Conn.Close() }
 func (c *stream) NeedHandshake() bool {
@@ -316,11 +381,16 @@ type packets struct {
 
 func (c *packets) ReadFrom(b []byte) (int, net.Addr, error) {
 	n, a, e := c.PacketConn.ReadFrom(b)
+	if n > 0 {
+		c.f.x.packetsIn.Add(1)
+	}
 	c.f.read(n)
 	return n, a, e
 }
 func (c *packets) WriteTo(b []byte, a net.Addr) (int, error) {
 	c.f.sent.CompareAndSwap(0, time.Since(c.f.start).Nanoseconds()+1)
-	return c.PacketConn.WriteTo(b, a)
+	n, e := c.PacketConn.WriteTo(b, a)
+	c.f.wrote(n, true)
+	return n, e
 }
 func (c *packets) Close() error { c.f.finish(false); return c.PacketConn.Close() }

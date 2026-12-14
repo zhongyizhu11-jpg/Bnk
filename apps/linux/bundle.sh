@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-tar -czf "$tmp/app.tgz" gateway.py relay.py landing.py ops.py iwan-user@.service iwan-maintenance.service iwan-maintenance.timer iwan-alerts.service iwan-alerts.timer subscriptions.py panel.py panel.html login.py install.sh install-panel.sh oneclick.sh iwan-panel.service iwan-tunnel@.service iwan-proxy@.service
+tar -czf "$tmp/app.tgz" gateway.py relay.py landing.py policytools.py ops.py iwan-user@.service iwan-maintenance.service iwan-maintenance.timer iwan-alerts.service iwan-alerts.timer subscriptions.py panel.py panel.html login.py install.sh install-panel.sh oneclick.sh iwan-panel.service iwan-tunnel@.service iwan-proxy@.service
 cat <<'BOOT'
 #!/usr/bin/env bash
 set -euo pipefail

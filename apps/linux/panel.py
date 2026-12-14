@@ -21,7 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
 import gateway as g
-import relay,landing
+import relay,landing,policytools
 from subscriptions import FORMATS,inventory,export,BUSINESS
 
 LOCK=threading.RLock()
@@ -30,7 +30,7 @@ LOCK=threading.RLock()
 def atomic(path,data):
     with tempfile.TemporaryDirectory(dir=path.parent) as d:
         tmp=Path(d)/'value'
-        g.save(tmp,data)
+        g.save(tmp,g.encode(path,data))
         os.replace(tmp,path)
 
 
@@ -90,7 +90,7 @@ def make_exit(data):
     kind=data['kind']
     if kind=='direct':
         return None
-    g.require(kind in ('wireguard','shadowsocks','trojan','vless','socks5','hysteria2','tuic','vmess','anytls'),'不支持的落地类型')
+    g.require(kind in ('ssh','socks4','http','https','hysteria','wireguard','shadowsocks','trojan','vless','socks5','hysteria2','tuic','vmess','anytls'),'不支持的落地类型')
     host=g.ip(data['host'])
     addr=ipaddress.ip_address(host)
     g.require(addr.is_global and not addr.is_reserved and not addr.is_loopback
@@ -99,7 +99,17 @@ def make_exit(data):
         return wireguard(data,host)
     out=dict(tag='exit',type=kind,server=host,server_port=g.number(data['exit_port'],1,65535),
              detour='via-iwan')
+    if kind=='socks4':
+        return dict(out,type='socks',version='4',username=g.field(data['user']),network='tcp')
     secret=g.field(data['secret'])
+    if kind=='ssh':
+        key=data['host_key'].strip()
+        g.require(re.fullmatch(r'(?:ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256) [a-zA-Z0-9+/=]{32,2048}',key),'缺少可信 SSH 主机公钥')
+        return dict(out,user=g.field(data['user']),password=secret,host_key=[key])
+    if kind in ('http','https'):
+        out.update(type='http',username=g.field(data['user']),password=secret)
+        if kind=='http':
+            return out
     if data.get('transport'):
         g.require(kind in ('vless','vmess','trojan'),'不支持该传输')
         t=data['transport']
@@ -128,7 +138,9 @@ def make_exit(data):
                       'REALITY 参数无效')
             out['tls'].update(utls=dict(enabled=True,fingerprint=reality.get('fingerprint','chrome')),
                               reality=dict(enabled=True,public_key=reality['public_key'],short_id=reality.get('short_id','')))
-        if kind=='tuic':
+        if kind=='hysteria':
+            out.update(auth_str=secret,up_mbps=g.number(data['up'],1,100000),down_mbps=g.number(data['down'],1,100000))
+        elif kind=='tuic':
             import uuid
             out.update(uuid=str(uuid.UUID(data['uuid'])),password=secret)
             out['tls']['alpn']=['h3']
@@ -170,7 +182,8 @@ CATEGORIES={
 
 
 def landings(cfg):
-    items=[o for o in cfg['outbounds']+cfg.get('endpoints',[]) if o.get('detour')=='via-iwan']
+    items=[o for o in cfg['outbounds']+cfg.get('endpoints',[]) if o.get('detour') and
+           (o['tag']=='exit' or o['tag'].startswith('exit-'))]
     return {o['tag']:o for o in sorted(items,key=lambda o:o['tag']!='exit')}
 
 
@@ -287,7 +300,8 @@ def balance_options(cfg,data):
     g.require(len(quality)==4 and sum(quality)>0,'质量权重不能全部为零')
     return dict(tcp=g.number(data['tcp'],0,len(ALGORITHMS)-1),udp=g.number(data['udp'],0,len(ALGORITHMS)-1),
                 weights={k:g.number(weights.get(k,1),1,10000) for k in tags},
-                quality=quality,cooldown=g.number(data.get('cooldown',10),0,600))
+                quality=quality,cooldown=g.number(data.get('cooldown',10),0,600),
+                **({'response_timeout':g.number(data['response_timeout'],1,120)} if data.get('response_timeout') else {}))
 
 
 def runtime(name):
@@ -305,15 +319,16 @@ def pool_stats(name,connections=False):
                 if connections:
                     active=json.loads(f.readline(300000))
                     return active if isinstance(active,dict) else {}
-                return {p:[{k:r[k] for k in ('tag','active','flows','errors','blocked','first_ms') if k in r}
+                return {p:[{k:r[k] for k in ('tag','active','flows','errors','blocked','first_ms','up','down','samples','latency_ms','jitter_ms','datagrams_in','datagrams_out') if k in r}
                        for r in raw.get(p,[])[:16]] for p in ('tcp','udp')}
     except (OSError,ValueError,TypeError,AttributeError,KeyError):
         return {}
 
 
-def compile_live(cfg,balance=None):
+def compile_live(cfg,balance=None,hops=None):
     """Only wrap route targets on the main inbound. Leave guards, custom rules and pins intact."""
     rules=cfg['route']['rules']
+    policytools.apply_hops(landings(cfg),hops or {},balance)
     if balance:
         opt=balance_options(cfg,balance)
         weights=opt.pop('weights')
@@ -356,6 +371,8 @@ def compile_live(cfg,balance=None):
 
 def canonical(cfg):
     """Recover the saved policy before every edit, never persist a transient selection."""
+    for out in landings(cfg).values():
+        out['detour']='via-iwan'
     cfg['outbounds']=[o for o in cfg['outbounds'] if o.get('type')!='iwan_pool']
     cfg['route']['rules']=[r for r in cfg['route']['rules'] if not (
         r.get('inbound')=='phone' and r.get('network')==['tcp','udp'] and r.get('outbound')=='balance')]
@@ -474,7 +491,7 @@ class Store:
                   '配置目录必须由当前用户独占，权限 0700')
         for key in ('admin.key','feed.key'):
             if not (root/key).exists():
-                g.save(root/key,secrets.token_urlsafe(32))
+                g.save(root/key,g.encode(root/key,secrets.token_urlsafe(32)))
         self.admin=(root/'admin.key').read_text().strip()
         g.require(len(self.admin)>=40,'管理密钥异常')
         if (root/'.pending').exists():
@@ -495,7 +512,7 @@ class Store:
                 return False,None
             self.retry=now+2
             counter=int(now//30)
-            if counter<=self.last_login or not secrets.compare_digest(g.otp(secret.read_text().strip(),counter),code):
+            if counter<=self.last_login or not secrets.compare_digest(g.otp(g.read(secret).strip(),counter),code):
                 return False,None
             if len(self.sessions)>=12:
                 self.sessions.pop(next(iter(self.sessions)))
@@ -505,14 +522,14 @@ class Store:
             return True,token
 
     def link(self,fmt):
-        key=(self.root/'feed.key').read_text().strip().encode()
+        key=g.read((self.root/'feed.key')).strip().encode()
         g.require(len(key)>=40,'订阅密钥异常')
         return '/sub/'+fmt+'/'+hmac.new(key,fmt.encode(),hashlib.sha256).hexdigest()
 
     def restore(self):
         pending=self.root/'.pending'
-        for name,old in json.loads(pending.read_text()).items():
-            g.require(re.fullmatch(r'(iwan[0-9]{1,4}\.(json|conf)|nodes\.json|profiles\.json|user-[a-z][a-z0-9_]{0,23}\.json|Stash\.yaml)',name),'恢复记录错误')
+        for name,old in json.loads(g.read(pending)).items():
+            g.require(re.fullmatch(r'(iwan[0-9]{1,4}\.(json|conf)|nodes\.json|sources\.json|profiles\.json|user-[a-z][a-z0-9_]{0,23}\.json|Stash\.yaml)',name),'恢复记录错误')
             if old is None:
                 (self.root/name).unlink(missing_ok=True)
             else:
@@ -520,7 +537,7 @@ class Store:
         pending.unlink()
 
     def commit(self,changes):
-        backup={f:(self.root/f).read_text() if (self.root/f).exists() else None for f in changes}
+        backup={f:g.read((self.root/f)) if (self.root/f).exists() else None for f in changes}
         atomic(self.root/'.pending',json.dumps(backup))
         try:
             for name,data in changes.items():
@@ -535,7 +552,7 @@ class Store:
 
     def profiles(self):
         path=self.root/'profiles.json'
-        return json.loads(path.read_text()) if path.exists() else {}
+        return json.loads(g.read(path)) if path.exists() else {}
 
     def config(self,name):
         return canonical(self.deployed(name))
@@ -562,25 +579,28 @@ class Store:
 
     def deployed(self,name):
         g.require(re.fullmatch('iwan[0-9]{1,4}',name),'网卡名错误')
-        return json.loads((self.root/(name+'.json')).read_text())
+        return json.loads(g.read((self.root/(name+'.json'))))
 
     def export(self,fmt):
         return export(self.root,fmt)
 
     def describe(self,node):
         name=node['name']
-        fields=dict(s.split('=',1) for s in (self.root/(name+'.conf')).read_text().splitlines() if '=' in s)
+        fields=dict(s.split('=',1) for s in g.read((self.root/(name+'.conf'))).splitlines() if '=' in s)
         data={k:fields[k] for k in ('port','server','mtu','encrypt','srlinks')}
         cfg=self.config(name)
         data['control_port']=control_port(cfg)
         data.update(self.profiles().get(name,{}))
         data.pop('managed',None)
+        data['presets']=list(data.get('presets',{}))
+        data['source']=policytools.source_status(self.root,name)
+        data['sets']=[x['tag'] for x in cfg['route'].get('rule_set',[])]
         if data.get('balance'):
             data['balance']=balance_options(cfg,data['balance'])
             data['pool_stats']=pool_stats(name)
         data['extra_port']=listener(cfg,'dedicated').get('listen_port','')
         names=data.pop('names',{})
-        data['pool']=[dict(tag=k,kind=v['type'],title=(data.get('landing') or '默认落地')
+        data['pool']=[dict(tag=k,kind=policytools.label(v),tcp_only=policytools.tcp_only(v),title=(data.get('landing') or '默认落地')
                           if k=='exit' else names.get(k,k),
                           port=listener(cfg,'fixed-'+k).get('listen_port',''))
                       for k,v in landings(cfg).items()]
@@ -588,14 +608,15 @@ class Store:
         data['resolver']=dict(type=dns['type'],server=dns['server'],sni=dns['tls']['server_name'],
                               port=dns.get('server_port',443),path=dns.get('path','/dns-query'),
                               cache=not cfg['dns'].get('disable_cache',False))
+        data['resolver'].update(policytools.describe_dns(cfg['dns']))
         ips=g.tunnel_ips(name)
         data.update(policy=policy(cfg),name=name,public=node['server'],listen_port=node['port'],listen=cfg['inbounds'][0]['listen'],
                     ips=ips,ready=bool(ips),tunnel=status(name,'tunnel'),proxy=status(name,'proxy'),
-                    egress=landings(cfg).get('exit',{'type':'direct'})['type'],traffic=counters(name))
+                    egress=policytools.label(landings(cfg).get('exit',{'type':'direct'})),traffic=counters(name))
         return data
 
     def users(self):
-        return {u['uid']:u for u in (json.loads(p.read_text()) for p in self.root.glob('user-*.json'))}
+        return {u['uid']:u for u in (json.loads(g.read(p)) for p in self.root.glob('user-*.json'))}
 
     def user_state(self,user):
         stats=relay.metrics(user)
@@ -608,7 +629,7 @@ class Store:
                     totals=relay.totals(stats),stats=stats,valid=relay.valid(user,stats),service=status(user['uid'],'user'))
 
     def identifier_link(self,user,fmt):
-        return relay.link(user,fmt,(self.root/'feed.key').read_bytes().strip())
+        return relay.link(user,fmt,g.read(self.root/'feed.key').strip().encode())
 
     def user_action(self,op,data,nodes):
         uid=relay.identity(data['uid'])
@@ -643,11 +664,11 @@ class Store:
                     ports.update([u['node']['port'],u['control']])
             new=relay.build(data,sources,user)
             g.require(not ports.intersection({new['node']['port'],new['control']}),'端口重复')
-            with tempfile.TemporaryDirectory(dir=self.root) as d:
+            with tempfile.TemporaryDirectory(dir='/dev/shm' if (self.root/'.vault').exists() else self.root) as d:
                 f=Path(d)/'user.json'
                 g.save(f,json.dumps(new['config']))
                 g.check_config(self.binary,f)
-            old=(self.root/path).read_text() if reload else None
+            old=g.read((self.root/path)) if reload else None
             self.commit({path:json.dumps(new)})
             if reload:
                 import time
@@ -715,7 +736,7 @@ class Store:
         if op.startswith('user-'):
             return self.user_action(op,data,nodes)
         if op=='state':
-            return dict(host=host_info(),algorithms=ALGORITHMS if os.access(g.ENGINE,os.X_OK) else [],users=[self.user_state(u) for u in self.users().values()],lines=[self.describe(n) for n in nodes],formats=FORMATS)
+            return dict(encrypted=(self.root/'.vault').exists(),rule_sets=sorted(policytools.catalog()),host=host_info(),algorithms=ALGORITHMS if os.access(g.ENGINE,os.X_OK) else [],users=[self.user_state(u) for u in self.users().values()],lines=[self.describe(n) for n in nodes],formats=FORMATS)
         if op=='rotate':
             atomic(self.root/'feed.key',secrets.token_urlsafe(32))
             return {}
@@ -733,6 +754,26 @@ class Store:
         followers=[n['name'] for n in nodes if profiles.get(n['name'],{}).get('follow')==name]
         following=profiles.get(name,{}).get('follow')
         custom=profiles.get(name,{}).get('custom','')
+        if op=='inspect-rules':
+            g.require(old,'线路不存在')
+            return policytools.inspect_rules(data,self.config(name),self.binary)
+        if op=='source':
+            g.require(old and not following,'来源线路错误')
+            return policytools.save_source(self,name,data)
+        if op in ('preset-save','preset-read','preset-remove'):
+            g.require(old,'线路不存在')
+            saved=profiles.setdefault(name,{}).setdefault('presets',{})
+            key=data['key'].strip()
+            g.require(re.fullmatch('[一-鿿A-Za-z0-9 _.-]{1,28}',key),'名称错误')
+            if op=='preset-read':
+                return saved[key]
+            if op=='preset-remove':
+                del saved[key]
+            else:
+                g.require(key in saved or len(saved)<10,'最多十套')
+                saved[key]=dict(policy=policy(self.config(name)),custom=custom)
+            self.commit({'profiles.json':json.dumps(profiles)})
+            return {}
         if following:
             g.require(op not in ('egress','pool','share','sync','import'),'请到来源线路管理落地')
         if followers:
@@ -755,10 +796,10 @@ class Store:
             for kind in order:
                 g.require(service(name,kind,op).returncode==0,'服务操作失败，请检查 systemd 状态')
             return {}
-        g.require(op in ('create','edit','delete','rekey','account','egress','dedicated','split','pool','pin','import','share','sync','follow','dns','monitor','balance'),'未知操作')
+        g.require(op in ('create','edit','delete','rekey','account','egress','dedicated','split','pool','pin','import','share','sync','follow','dns','monitor','balance','hops','rebind'),'未知操作')
         g.require((old is None)==(op=='create'),'线路不存在或重名')
         restarts=[]
-        if op=='sync':
+        if op in ('sync','rebind') or op=='split' and data.get('restart') is True:
             state=status(name,'proxy')
             g.require(state in ('inactive','active','failed'),'服务状态未知')
             if state=='active':
@@ -777,6 +818,16 @@ class Store:
             nodes.remove(old)
             profiles.pop(name,None)
             changes={cf:None,jf:None,'profiles.json':json.dumps(profiles)}
+            if (self.root/'sources.json').exists():
+                sources=json.loads(g.read((self.root/'sources.json')))
+                sources.pop(name,None)
+                changes['sources.json']=json.dumps(sources)
+        elif op in ('hops','rebind'):
+            cfg=self.config(name)
+            if op=='hops':
+                g.require(isinstance(data['hops'],dict),'前置配置无效')
+                profiles.setdefault(name,{})['hops']=data['hops']
+            changes={jf:json.dumps(cfg),'profiles.json':json.dumps(profiles)}
         elif op=='balance':
             cfg=self.config(name)
             profile=profiles.setdefault(name,{})
@@ -797,7 +848,8 @@ class Store:
             changes={jf:json.dumps(cfg,indent=2)}
         elif op=='dns':
             cfg=self.config(name)
-            cfg['dns']=dns_config(data['resolver'],name)
+            cfg['dns']=policytools.split_dns(data['resolver'],name,dns_config)
+            policytools.route_dns(cfg)
             changes={jf:json.dumps(cfg,indent=2)}
         elif op=='follow':
             cfg=self.config(name)
@@ -894,7 +946,7 @@ class Store:
             dedicated(cfg,port,listener(cfg,'dedicated').get('password'))
             changes={jf:json.dumps(cfg,indent=2)}
         elif op=='account':
-            fields=dict(s.split('=',1) for s in (self.root/cf).read_text().splitlines() if '=' in s)
+            fields=dict(s.split('=',1) for s in g.read((self.root/cf)).splitlines() if '=' in s)
             fields.update(name=name,username=data['username'],password=data['password'])
             changes={cf:g.line(fields)}
         elif op=='egress':
@@ -929,7 +981,7 @@ class Store:
             if data.get('srpassword'):
                 params['srpassword']=data['srpassword']
             if old:
-                prev=dict(s.split('=',1) for s in (self.root/cf).read_text().splitlines() if '=' in s)
+                prev=dict(s.split('=',1) for s in g.read((self.root/cf)).splitlines() if '=' in s)
                 for key in ('username','password','srpassword','pipeid','pipeidx','ipv6','gatewayv6','dnsv6'):
                     if not params.get(key) and key in prev:
                         params[key]=prev[key]
@@ -953,6 +1005,7 @@ class Store:
                 saved=self.config(item['name'])
                 if item==node:
                     cfg['dns']=saved['dns']
+                    policytools.route_dns(cfg)
                     if control_port(saved):
                         cfg['experimental']=saved['experimental']
                 if saved['route']['final']=='exit':
@@ -999,17 +1052,19 @@ class Store:
                     p=inbound['listen_port']
                     g.require(p not in used,'监听端口冲突')
                     used.add(p)
-            with tempfile.TemporaryDirectory(dir=self.root) as d:
+            with tempfile.TemporaryDirectory(dir='/dev/shm' if (self.root/'.vault').exists() else self.root) as d:
                 for file,content in changes.items():
                     if file.endswith('.json') and file.startswith('iwan'):
-                        compiled=compile_live(json.loads(content),profiles.get(file[:-5],{}).get('balance'))
+                        meta=profiles.get(file[:-5],{})
+                        compiled=compile_live(json.loads(content),meta.get('balance'),meta.get('hops'))
+                        policytools.bind_sets(compiled)
                         changes[file]=json.dumps(compiled,indent=2)
                         tmp=Path(d)/file
                         g.save(tmp,changes[file])
                         g.check_config(g.line_engine(self.binary,tmp),tmp)
         changes.update({'nodes.json':json.dumps(nodes),'Stash.yaml':g.stash(nodes) if nodes else None})
         if restarts:
-            previous={f:(self.root/f).read_text() if (self.root/f).exists() else None for f in changes}
+            previous={f:g.read((self.root/f)) if (self.root/f).exists() else None for f in changes}
         self.commit(changes)
         if restarts:
             try:

@@ -26,13 +26,13 @@ FILES=r'(admin\.key|otp\.key|feed\.key|sources\.json|profiles\.json|nodes\.json|
 def read_private(path):
     st=path.lstat()
     g.require(path.is_file() and not path.is_symlink() and st.st_uid==os.geteuid() and not st.st_mode&0o077,'权限错误')
-    return path.read_text()
+    return g.read(path)
 
 
 def write(path,content):
     with tempfile.TemporaryDirectory(dir=path.parent) as d:
         tmp=Path(d)/'value'
-        g.save(tmp,content)
+        g.save(tmp,g.encode(path,content))
         os.replace(tmp,path)
 
 
@@ -75,14 +75,20 @@ def restore(file):
     with tempfile.TemporaryDirectory(dir=g.ROOT.parent) as d:
         staged=Path(d)/'config'
         staged.mkdir(mode=0o700)
+        if (g.ROOT/'.vault').exists():
+            g.save(staged/'.vault','systemd-host-v1')
         for name,value in files.items():
-            g.save(staged/name,value)
+            g.save(staged/name,g.encode(staged/name,value))
             if re.fullmatch('iwan[0-9]+.json',name):
-                g.check_config(g.line_engine('/usr/local/bin/sing-box',staged/name),staged/name)
+                with tempfile.TemporaryDirectory(dir='/dev/shm') as td:
+                    test=Path(td)/name
+                    g.save(test,value)
+                    g.check_config(g.line_engine('/usr/local/bin/sing-box',test),test)
             if name.startswith('user-'):
-                test=Path(d)/name
-                g.save(test,json.dumps(json.loads(value)['config']))
-                g.check_config('/usr/local/bin/sing-box',test)
+                with tempfile.TemporaryDirectory(dir='/dev/shm') as td:
+                    test=Path(td)/name
+                    g.save(test,json.dumps(json.loads(value)['config']))
+                    g.check_config('/usr/local/bin/sing-box',test)
         previous=g.ROOT.with_name('iwan-before-'+str(time.time_ns()))
         os.rename(g.ROOT,previous)
         try:
@@ -315,17 +321,74 @@ def uninstall():
         link=Path('/usr/local/sbin/iwan-'+name)
         if link.is_symlink() and str(link.resolve())=='/usr/local/lib/iwan-gateway/'+name+'.py':
             link.unlink()
-    for name in ('gateway.py','subscriptions.py','panel.py','landing.py','relay.py','login.py','ops.py','panel.html','sdwand','iwan-engine'):
+    for name in ('gateway.py','subscriptions.py','panel.py','landing.py','policytools.py','relay.py','login.py','ops.py','panel.html','sdwand','iwan-engine'):
         (Path('/usr/local/lib/iwan-gateway')/name).unlink(missing_ok=True)
     subprocess.run(system+['daemon-reload'],check=True)
     print('网关已停用。继续保留 /etc/iwan-gateway、备份、密钥、sing-box 与独立反向代理，请自行核对。')
+
+
+def vault():
+    """Opt in only during maintenance. Validate the encrypted copy before replacing the store."""
+    version=subprocess.check_output(['systemd-creds','--version'],text=True).split()[1]
+    g.require(int(version)>=252 and not (g.ROOT/'.vault').exists(),'需要 systemd 252+ 且未加密')
+    g.require(not subprocess.check_output(['systemctl','list-units','--state=active,activating,deactivating',
+        '--no-legend','iwan-*.service','iwan-*.timer'],text=True).strip(),'请先停止网关服务和定时器')
+    g.require(not any(p.is_symlink() or not p.is_file() or not re.fullmatch(FILES,p.name)
+                      for p in g.ROOT.iterdir()),'配置目录有未识别文件或正在写入')
+    print('将用本机 systemd 密钥加密配置。请离线保存备份和独立备份密钥。')
+    g.require(input('输入 ENCRYPT 确认：')=='ENCRYPT','已取消')
+    backup()
+    subprocess.run(['systemd-creds','setup'],check=True,capture_output=True)
+    dropins={
+        'proxy':'LoadCredential=\nLoadCredentialEncrypted=%i.json:/etc/iwan-gateway/%i.json',
+        'user':'LoadCredential=\nLoadCredentialEncrypted=user-%i.json:/etc/iwan-gateway/user-%i.json\nEnvironment=IWAN_USER_FILE=user-%i.json',
+        'tunnel':'LoadCredentialEncrypted=%i.conf:/etc/iwan-gateway/%i.conf\nExecStart=\nExecStart=/usr/local/lib/iwan-gateway/sdwand -f %d/%i.conf'}
+    paths=[]
+    with tempfile.TemporaryDirectory(dir=g.ROOT.parent) as tmp:
+        tmp=Path(tmp)
+        stage=tmp/'sealed'
+        stage.mkdir(mode=0o700)
+        g.save(stage/'.vault','systemd-host-v1')
+        original=snapshot()
+        for name,value in original.items():
+            target=stage/name
+            g.save(target,g.encode(target,value))
+            g.require(g.read(target)==value,'加密校验失败')
+        g.require(snapshot()==original,'配置发生变动')
+
+        try:
+            for kind,settings in dropins.items():
+                folder=Path('/etc/systemd/system')/('iwan-'+kind+'@.service.d')
+                folder.mkdir(exist_ok=True,mode=0o755)
+                path=folder/'70-iwan-credentials.conf'
+                g.save(path,'[Service]\n'+settings+'\n')
+                paths.append(path)
+            subprocess.run(['systemctl','daemon-reload'],check=True)
+            # Rename the two already-populated directories in one operation, even on interruption.
+            import ctypes
+            libc=ctypes.CDLL(None,use_errno=True)
+            if libc.renameat2(-100,os.fsencode(stage),-100,os.fsencode(g.ROOT),2)!=0:
+                raise OSError(ctypes.get_errno(),'无法原子切换目录')
+        except BaseException:
+            if not (g.ROOT/'.vault').exists():
+                for path in paths:
+                    path.unlink(missing_ok=True)
+                subprocess.run(['systemctl','daemon-reload'],check=True)
+            raise
+    print('已加密。请启动面板并检查线路。管理员登录密钥仍由 root 独立保管。')
 
 
 def main():
     os.umask(0o077)
     g.require(os.geteuid()==0,'仅限管理员')
     action=sys.argv[1] if len(sys.argv)>1 else input('login 登录 / status 状态 / diagnose 单线 MTU / alerts 通知 / source 配订阅 / rules 远程规则 / sync 更新 / backup 备份 / restore 恢复 / otp 二次验证 / timer 开启定时 / off 关闭定时 / https 配置证书 / uninstall 停用卸载\n选择：').strip()
-    if action=='login':
+    if action=='vault':
+        vault()
+    elif action=='ruleset':
+        import policytools
+        tag,path=sys.argv[2:]
+        print(policytools.install_set(tag,Path(path),'/usr/local/bin/sing-box'))
+    elif action=='login':
         login.run()
     elif action=='diagnose':
         diagnose()
@@ -348,7 +411,7 @@ def main():
             print('请将密钥录入验证器，SHA1，6 位，30 秒。不要截图或分享。')
             print(key)
             g.require(secrets.compare_digest(getpass.getpass('当前动态码：'),g.otp(key,int(time.time()//30))),'动态码错误')
-            g.save(path,key)
+            g.save(path,g.encode(path,key))
         subprocess.run(['systemctl','restart','iwan-panel'],check=True)
     elif action=='status':
         for row in login.state():

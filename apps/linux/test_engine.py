@@ -153,6 +153,8 @@ class Integration(unittest.TestCase):
                         a,b='127.0.0.2','127.0.0.3'
                         self.assertTrue(set(seen)<={a,b})
                         self.assertGreaterEqual(sum(row['flows'] for row in report[proto]),4)
+                        for metric in ['up','down','samples']+(['datagrams_in','datagrams_out'] if proto=='udp' else []):
+                            self.assertGreaterEqual(sum(row[metric] for row in report[proto]),4)
                         if mode in [0,1,2,8,9,14,15,17]:self.assertEqual(set(seen),{a,b})
                         if mode in [10,11,12,16]:self.assertEqual(len(set(seen)),1)
                         if mode==16:self.assertEqual(seen,[a]*4)

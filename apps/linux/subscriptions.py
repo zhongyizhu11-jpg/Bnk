@@ -78,12 +78,12 @@ def render(nodes, fmt, profiles=None, configs=None):
 
 def inventory(root):
     if (root/'nodes.json').exists():
-        return json.loads((root/'nodes.json').read_text())
+        return json.loads(gateway.read((root/'nodes.json')))
     file=root/'Stash.yaml'
     if not file.exists():
         gateway.require(not any(root.glob('iwan*.conf')), '缺少已生成的节点清单')
         return []
-    for line in file.read_text().splitlines():
+    for line in gateway.read(file).splitlines():
         if line.startswith('proxies: '):
             return json.loads(line[9:])
     raise ValueError('原有清单格式不兼容')
@@ -155,12 +155,12 @@ def export(root,fmt):
     if fmt not in ('stashrules','mihomorules'):
         return render(nodes,fmt)
     path=root/'profiles.json'
-    profiles=json.loads(path.read_text()) if path.exists() else {}
+    profiles=json.loads(gateway.read(path)) if path.exists() else {}
     configs={}
     for n in nodes:
         name=n['name']
         gateway.require(re.fullmatch('iwan[0-9]{1,4}',name),'网卡名错误')
-        cfg=json.loads((root/(name+'.json')).read_text())
+        cfg=json.loads(gateway.read((root/(name+'.json'))))
         primary=cfg['inbounds'][0]
         gateway.require(primary['listen_port']==n['port'] and primary['password']==n['password'],
                         '入口清单与核心配置不一致')

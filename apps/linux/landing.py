@@ -82,7 +82,8 @@ def uri(text):
         item['kind']='shadowsocks'
     elif scheme=='tuic':
         item.update(uuid=item['secret'],secret=unquote(u.password or ''))
-    elif scheme=='socks5':
+    elif scheme in ('socks4','socks5','http','https'):
+        g.require(scheme!='socks4' or not u.password,'SOCKS4 不支持密码')
         item.update(user=item['secret'],secret=unquote(u.password or ''))
     elif scheme=='hy2':
         item['kind']='hysteria2'
@@ -93,7 +94,10 @@ def uri(text):
 
 def mapped(n):
     kind=n['type']
-    g.require(kind in ('ss','shadowsocks','vless','trojan','hysteria2','tuic','socks5','vmess','anytls'),'协议不支持')
+    if kind=='socks':
+        g.require(str(n.get('version','5')) in ('4','5'),'SOCKS 版本错误')
+        kind='socks'+str(n.get('version','5'))
+    g.require(kind in ('http','https','ssh','socks4','hysteria','ss','shadowsocks','vless','trojan','hysteria2','tuic','socks5','vmess','anytls'),'协议不支持')
     tls=n.get('tls',{})
     if isinstance(tls,bool):
         tls={'enabled':tls}
@@ -103,6 +107,8 @@ def mapped(n):
               and n.get('udp',True) is not False,'节点参数不兼容')
     if kind in ('vless','trojan','tuic','hysteria2','vmess','anytls'):
         g.require(tls.get('enabled',kind not in ('vmess','vless')) is True,'需要 TLS')
+    if kind=='http' and tls.get('enabled'):
+        kind='https'
     t=n.get('transport',{})
     net=t.get('type',n.get('network','tcp'))
     opts=n.get(net+'-opts',{})
@@ -112,10 +118,14 @@ def mapped(n):
     trans=transport(net,t.get('path',opts.get('path','')),
                     t.get('host') or opts.get('host') or headers.get('Host') or headers.get('host',''),
                     t.get('service_name',opts.get('grpc-service-name','')))
-    return dict(transport=trans,flow=n.get('flow',''),aid=n.get('alter_id',n.get('alterId',0)),
+    key=n.get('host_key','')
+    if isinstance(key,list):
+        g.require(len(key)==1,'仅允许一个主机公钥')
+        key=key[0]
+    return dict(up=n.get('up_mbps'),down=n.get('down_mbps'),host_key=key,transport=trans,flow=n.get('flow',''),aid=n.get('alter_id',n.get('alterId',0)),
                 security=n.get('security',n.get('cipher','auto')),kind='shadowsocks' if kind=='ss' else kind,host=n['server'],
-                exit_port=n.get('server_port',n.get('port')),secret=n.get('uuid') if kind in ('vless','vmess') else n['password'],
-                uuid=n.get('uuid'),user=n.get('username',''),method=n.get('cipher',n.get('method')),
+                exit_port=n.get('server_port',n.get('port')),secret=n.get('uuid') if kind in ('vless','vmess') else n.get('password',n.get('auth_str','')),
+                uuid=n.get('uuid'),user=n.get('username',n.get('user','')),method=n.get('cipher',n.get('method')),
                 sni=tls.get('server_name') or n.get('sni') or n.get('servername') or '',
                 title=n.get('tag',n.get('name','')))
 
