@@ -12,8 +12,8 @@ jobs:
           persist-credentials: false
       - name: Verify distributed APK
         run: |
-          curl -fsSL --retry 3 https://raw.githubusercontent.com/zhongyizhu11-jpg/Bnk/a004a0b673218abb92040de6b690d83ac07ef53e/dist/iwan-android-arm64.apk -o gateway.apk
-          echo 'd0f1b0a15b2ed70e23e6b2702e35c54256b12d14fae50debd1146f56d133f8db  gateway.apk' | sha256sum -c
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/zhongyizhu11-jpg/Bnk/834ce34c3c5dfc04c3cc48eb824cefd9ebfab3bb/dist/linux/iwan-android.apk -o gateway.apk
+          echo '4ee65a1d4e3307ddd00198e9a2fbc546d6347a370c5a951e29514889f62865e2  gateway.apk' | sha256sum -c
           "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)" verify --verbose gateway.apk
       - name: Install and import a local test profile
         run: |
@@ -42,6 +42,9 @@ jobs:
           done
           adb shell getprop ro.product.cpu.abilist
           adb shell input keyevent 82
+          adb shell wm size 1080x2160
+          adb shell wm density 360
+          for setting in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global "$setting" 0; done
           adb install gateway.apk
           python3 -B tests/android/import.py
           adb install -r gateway.apk

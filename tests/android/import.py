@@ -16,12 +16,12 @@ def find(key,tap=True):
         adb('uiautomator','dump','/sdcard/window.xml')
         tree=ET.fromstring(adb('cat','/sdcard/window.xml'))
         for n in tree.iter('node'):
-            if n.get('resource-id','').endswith(':id/'+key) or n.get('text')==key:
+            if n.get('resource-id','').endswith(':id/'+key) or n.get('text')==key or (key=='remoteURL' and n.get('password')=='true'):
                 if tap:
                     x,y,u,v=map(int,re.findall(r'\d+',n.get('bounds')))
                     adb('input','tap',str((x+u)//2),str((y+v)//2))
                 return
-    print([(n.get('resource-id'),n.get('class')) for n in tree.iter('node')][-28:])
+    print([(n.get('resource-id'),n.get('class'),n.get('text','')[:70]) for n in tree.iter('node')][-28:])
     print(adb('logcat','-b','crash','-d')[-1800:])
     raise RuntimeError('Missing control: '+key)
 
@@ -37,4 +37,4 @@ if 'mInputShown=true' in adb('dumpsys','input_method'):
 find('createProfile')
 find('iWAN 网关',False)
 find('navigation_configuration',False)
-print('Created a local gateway profile in signed ARM64 app.')
+print('Created a local gateway profile in signed dual-ABI app.')
