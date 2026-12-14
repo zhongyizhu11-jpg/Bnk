@@ -1,8 +1,27 @@
 # iWAN 网关与移动客户端
 
-[Linux 网关及安装说明](apps/linux/README.md) · [Android ARM64](apps/android/README.md) · [iOS 本地签名](Signing/README.md) · [下载预发布包](https://github.com/zhongyizhu11-jpg/Bnk/releases)
+[Beta 6 下载与安装](https://github.com/zhongyizhu11-jpg/Bnk/releases/tag/linux-v0.4.0-beta.6) · [Linux 管理手册](apps/linux/README.md) · [Android ARM64 和 x86_64](apps/android/README.md) · [iOS 本地签名](Signing/README.md)
 
-VPS 通过派网授权客户端拨号，手机连接网关。Beta 6 包含单条专线多落地的 TCP 和 UDP 调度。下方为较早的 Apple 客户端开发记录。各平台的编译、实际登录和真机连通性分别验收。
+手机通过加密代理连接自有 Linux VPS，VPS 运行派网授权客户端。手机只保存网关的代理配置，派网账号留在 VPS。可给不同用户单独发放订阅。
+
+**准备线路。** 先确认服务商允许 Linux 和所需的转发，并取得官方 iwan.conf 或入口、端口、MTU、SR 路径标签及加密参数。已有站点预设时可直接输入账号密码。仅凭桌面客户端账号暂时无法取回线路。请勿在仓库、工单或聊天中提交密码、配置、订阅和二维码。
+
+| 使用场景 | 操作 |
+|---|---|
+| iPhone 先用已有客户端 | 在「客户端与订阅」导出 Stash 等对应格式。独立 iOS 构建需 Apple 签名才能安装 |
+| 安卓手机 | 安装已签名 APK，进入「配置 → 新建配置」粘贴网关 SS 链接，或导入可信 HTTPS 订阅 |
+| 一条线路分配多个出口 | 停止该线路，在「落地池」添加 2 至 16 个落地。进入「业务分流」指定游戏、视频等业务出口，或选择「落地调度」分别设置 TCP 和 UDP 算法 |
+| 检查切换结果 | 启用实时管理，在「实时连接」核对业务和出口。修改在线策略后，已有连接可继续走原出口，新连接按新策略分配 |
+
+## 手机浏览器中的网关面板
+
+以下截图使用本地测试数据。线路、权重、流量和耗时仅展示操作过程。配置自动订阅需另外部署 HTTPS，管理面板仅限本地访问。
+
+| 读取线路参数 | 配置多落地调度 | 核对连接出口 | 生成个人订阅 |
+|---|---|---|---|
+| ![新增线路](docs/beta6/preset.png) | ![落地调度](docs/beta6/balance.png) | ![实时连接](docs/beta6/flows.png) | ![导入方式](docs/beta6/mobile-import.png) |
+
+Beta 6 用于测试。真实派网认证、手机实机、跨网恢复、游戏表现及端到端 DNS 防泄漏仍需在实际部署环境中验证。
 
 # iWAN Mobile 研究工程
 基于 https://github.com/SagerNet/sing-box-for-apple 提交 00bfe02b2529275b349a2e74f8fff9e672ecfb81 修改，遵守原 GPL-3.0-or-later，见 LICENSE。Frameworks/Runestone 来自 https://github.com/nekohasekai/Runestone 提交 baeb3cbf8332d26b4f7b4c175a01f288ebbf3e7f，保留原许可。保留上游 README 和各平台目录。本项目与派网无官方关联。2026-12-13 修改了 NewProfileView、NewProfileViewModel、项目显示名和标识，新增配置检查及本地构建、签名脚本。
