@@ -73,8 +73,9 @@ async def main():
                 upstream['server']=LOCAL
                 upstream['tls']['certificate_path']=str(cert)
                 trace=folder/f'{kind}-{valid}.log'
+                rules=[dict(action='sniff',sniffer=['dns'],timeout='300ms'),dict(action='hijack-dns')]
                 gateway_config=dict(inbounds=[dict(type='direct',listen=LOCAL,listen_port=addr)],
-                    dns=dns,log=dict(level='debug',output=str(trace)),route=dict(rules=[dict(action='hijack-dns')]))
+                    dns=dns,log=dict(level='debug',output=str(trace)),route=dict(rules=rules))
                 path=folder/f'{kind}-{valid}.json'
                 gateway.save(path,json.dumps(gateway_config))
                 proc=subprocess.Popen([os.environ['SING_BOX'],'run','-c',path])
@@ -95,7 +96,7 @@ async def main():
                     seen.clear()
                     await loop.sock_sendto(client,QUERY,(LOCAL,addr))
                     try:
-                        answer=await asyncio.wait_for(loop.sock_recv(client,4096),10 if valid else 2)
+                        answer=await asyncio.wait_for(loop.sock_recv(client,4096),5 if valid else 1)
                     except asyncio.TimeoutError:
                         answer=b''
                     if valid:

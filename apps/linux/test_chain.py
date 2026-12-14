@@ -133,7 +133,7 @@ class Loopback(unittest.TestCase):
         node,_=gateway.pair(LOCAL,LOCAL,'iwan0',30112)
         cfg=json.loads(subscriptions.render([node],'singfake'))
         cfg['inbounds']=[dict(type='direct',listen=LOCAL,listen_port=port)]
-        cfg['route']['rules']=[dict(action='hijack-dns')]
+        cfg['route']['rules'][1]['port']=port  # use the actual exported sniff and DNS rules
         cfg.pop('experimental');cfg['log']=dict(disabled=True)
         self.start_core(cfg,port)
         with socket.socket(type=socket.SOCK_DGRAM) as resolver:

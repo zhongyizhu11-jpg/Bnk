@@ -60,6 +60,8 @@ def render(nodes, fmt, profiles=None, configs=None):
                 config['route']['rules'].insert(0,dict(action='sniff',timeout='300ms'))
                 config['route']['rules'].append(dict(protocol='dns',action='hijack-dns'))
                 config['experimental']=dict(cache_file=dict(enabled=True,store_fakeip=True))
+            else:
+                config['route']['rules'].insert(0,dict(network='udp',port=53,action='sniff',sniffer=['dns'],timeout='300ms'))
         return json.dumps(config,indent=2)+'\n'
     if fmt=='surge':
         proxies=[f"{n['name']} = ss, {n['server']}, {n['port']}, encrypt-method={n['cipher']}, password={n['password']}, udp-relay=true" for n in nodes]
