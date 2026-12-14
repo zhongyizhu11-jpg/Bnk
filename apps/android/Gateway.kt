@@ -20,6 +20,6 @@ internal fun gatewayProfile(link: String): String {
       "inbounds":[{"type":"tun","address":["172.19.0.1/30","fdfe:dcba:9876::1/126"],"auto_route":true}],
       "dns":{"servers":[{"type":"https","tag":"secure","server":"1.1.1.1","tls":{"server_name":"cloudflare-dns.com"},"detour":"gateway"}],"final":"secure"},
       "outbounds":[{"type":"shadowsocks","tag":"gateway","server":${JSONObject.quote(host)},"server_port":${uri.port},"method":"aes-256-gcm","password":${JSONObject.quote(auth.substringAfter(':'))}}],
-      "route":{"rules":[{"port":53,"action":"hijack-dns"}],"final":"gateway"}
+      "route":{"auto_detect_interface":true,"rules":[{"port":53,"action":"hijack-dns"}],"final":"gateway"}
     }"""
 }
