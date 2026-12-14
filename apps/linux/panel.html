@@ -217,29 +217,288 @@ dialog form,#distribution{padding:0 18px calc(19px + env(safe-area-inset-bottom)
 .night .switcher .chosen{color:var(--violet);border-color:var(--violet)}
 .night nav,.night nav button{background:var(--ink)}
 @media(max-width:650px){#analytics{padding:13px;margin:-5px 0 16px}#analytics .grid{grid-template-columns:1fr}#analytics .picks select{min-width:130px}#analytics .picks button{width:100%}.topline .local{display:none}}
+/* Personal gateway */
+:root{--fg:#192c38;--dim:#687b87;--line:#e5ebee;--bg:#f2f5f7;--surface:#fff;--rail:#e9eff2;--violet:#007f81;--soft:#e1f5f2;--ink:#172f3b;--blue:#307ded;--green:#13a579}
+.night{--bg:#101a21;--surface:#1a2832;--rail:#15222c;--fg:#e5eff4;--line:#30434f;--dim:#a2b5c0;--soft:#153c3e;--violet:#68d8cd;--blue:#6fabff;--green:#35cfa0}
+body{line-height:1.5}
+button,input,select,textarea{border-color:var(--line);border-radius:9px}
+button:focus-visible,summary:focus-visible,input:focus,select:focus,textarea:focus{outline:3px solid #13acaf32;border-color:var(--violet)}
+.primary,.night .primary{background:#007f81;color:white;border-color:transparent}
+.primary:hover,.night .primary:hover{background:#006e71}
+body .card{border-radius:15px;box-shadow:0 2px 5px #18374304;border:1px solid var(--line)}
+h1{font-size:22px}h2{font-size:16px}
+#app aside{background:var(--rail);color:var(--fg);width:207px;padding:0 13px 15px;overflow-y:auto}
+.logo,.logo span,aside .foot small{color:var(--fg)}
+aside .logo{height:70px;min-height:64px;gap:8px;font-size:22px}
+.logo span{font-size:12px;letter-spacing:0;font-weight:500;color:var(--dim)}
+.logo svg{width:32px;height:32px}
+#app nav{display:grid;gap:4px;background:none}
+#app nav button,#app #logout{color:var(--fg);border:0;padding:11px 15px;gap:12px;background:none}
+#app nav .active,#app nav button:hover,#app #logout:hover{background:var(--surface);color:var(--violet)}
+#app nav .active{box-shadow:0 1px 3px #192a3509;font-weight:650}
+.navLabel{margin:18px 15px 5px;letter-spacing:.4px;color:var(--dim)}
+.foot{border-color:var(--line);gap:7px;padding-top:16px}
+.foot .local{color:var(--dim);padding-left:15px;font-size:12px}
+.canvas{margin-left:207px;padding:0 3.8vw 55px}
+.canvas>section{max-width:1080px}
+.topline{max-width:none;background:var(--surface);margin:0 -3.8vw 28px;padding:0 28px;height:61px;gap:5px;border-bottom:1px solid var(--line)}
+#pageName{display:flex;gap:10px;align-items:center;font-size:16px;color:var(--fg);margin-right:auto}
+#stamp{margin-right:12px;color:var(--dim)}
+.topline button,.topline #theme{padding:7px;border:0;min-height:36px;min-width:36px;color:var(--fg);background:transparent}
+.topline button:hover{background:var(--bg)}
+.topline .icon{width:18px;height:18px}
+#pageName .icon{color:var(--violet)}
+#dashboard .card{padding:20px 22px}
+.board{display:grid;gap:16px;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);align-items:start}
+.boardCol{display:grid;gap:16px;min-width:0}
+.blockTitle,.lineMeta,.trendLink,.statLabel,.toolRow,.sysItem div{display:flex;align-items:center;gap:8px;min-width:0}
+.blockTitle{justify-content:space-between;min-height:26px;margin-bottom:15px}
+.blockTitle h2{white-space:nowrap}
+.blockTitle h2 svg{margin:-3px 8px 0 0;color:var(--violet)}
+.blockTitle small{font-size:12px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+#lineCount{font-size:13px;font-weight:500;margin-left:4px}
+#dashboard button:not(.primary,.toggle){background:transparent;border:0;box-shadow:none}
+#dashboard button:not(.primary,.toggle):hover{background:var(--bg)}
+.wanLogo,.setupMark{width:48px;height:48px;display:grid;place-items:center;color:white;background:linear-gradient(145deg,#1bbba5,#007c91);border-radius:14px}
+.wanLogo .icon,.setupMark .icon{width:28px;height:28px;stroke-width:2}
+.lineHero{flex-wrap:nowrap;gap:13px}
+.pickLine{min-width:0;flex:1}
+#activePick{margin:0 0 2px -4px;min-height:26px;padding:0;font-size:18px;font-weight:650;width:auto;max-width:100%;border:0;background-color:transparent;text-overflow:ellipsis;cursor:pointer;color:var(--fg)}
+#activePick option{background:var(--surface)}
+.lineMeta{font-size:12px;color:var(--dim)}
+.lineMeta span+span{border-left:1px solid var(--line);padding-left:9px}
+#mainState{display:flex;align-items:center;gap:6px}
+#mainState:before{content:'';height:7px;width:7px;border-radius:50%;background:currentColor}
+#mainState.ok,#mainState.bad{background:none}
+#power{min-height:44px;width:46px;position:relative;padding:0;flex:none;border:0;background:none;box-shadow:none}
+#power:before,#power:after{content:'';position:absolute;border-radius:18px;transition:.18s}
+#power:before{background:#b5c2ca;inset:10px 2px}
+#power:after{background:white;width:18px;height:18px;left:5px;box-shadow:0 1px 3px #0002}
+#power[aria-checked=true]:before{background:#009397}
+#power[aria-checked=true]:after{transform:translateX(18px)}
+.speeds{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin:26px 0 15px;gap:30px}
+.rate{color:var(--blue);min-width:0}
+.tx{color:var(--green)}
+.rate>div{font-size:13px;font-weight:600;display:flex;gap:4px;align-items:center}
+.rate>div .icon{width:16px;height:16px;stroke-width:2.3}
+.rate strong{font-size:29px;line-height:1.4;display:block;color:var(--fg);letter-spacing:-.8px}
+.rate strong small{font-size:13px;font-weight:500;letter-spacing:0;margin-left:4px}
+.rate canvas{display:block;width:100%;height:62px;margin:6px 0 10px}
+.rate>small{display:flex;align-items:center;flex-wrap:wrap;gap:4px;font-size:12px}
+.rate b{font-size:13px;font-weight:600;color:var(--fg)}
+.trendLink{justify-content:space-between;width:100%;padding:12px 0 0;font-size:12px;color:var(--dim);font-weight:400;border-radius:0}
+#dashboard .trendLink:not(.toggle){border-top:1px solid var(--line)}
+.trendLink span+span,.textBtn,.more{display:flex;align-items:center;color:var(--violet);font-size:13px;font-weight:550;white-space:nowrap}
+.trendLink .icon{order:2;margin-left:3px;width:14px}
+.textBtn{padding:4px;min-height:30px;gap:4px}
+.textBtn .icon{width:16px}
+#sysStats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.sysItem{padding:12px;background:var(--bg);border-radius:10px;min-width:0}
+.sysItem div{font-size:12px;gap:5px;color:var(--dim)}
+.sysItem svg.icon{width:16px;height:16px}
+.sysItem b{color:var(--fg);font-size:13px;margin-left:auto;white-space:nowrap}
+.sysItem small{font-size:11px;display:block;margin-top:5px}
+.sysItem meter{height:5px;margin-top:10px;width:100%;display:block;appearance:none;border:0;background:var(--line);border-radius:5px;overflow:hidden}
+meter::-webkit-meter-bar{border:0;background:var(--line)}
+meter::-webkit-meter-optimum-value{background:var(--violet);border-radius:5px}
+meter::-moz-meter-bar{background:var(--violet)}
+.tableLabels,.lineRow{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(86px,1fr) minmax(74px,.65fr) 16px;align-items:center;gap:8px;padding:8px 11px}
+.tableLabels{font-size:12px;color:var(--dim);background:var(--bg);border-radius:8px}
+.lineRow{width:100%;text-align:left;min-height:60px;font-size:13px;font-weight:500}
+.lineRow span:first-child{min-width:0}
+.lineRow b,.lineRow small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.lineRow small{font-size:11px;font-weight:400;margin-top:2px}
+.lineRow .badge{justify-self:start;padding:3px 7px}
+.lineRow .icon,.toolRow>.icon{order:4;color:var(--dim);height:16px;width:16px;justify-self:end}
+#dashboard .lineRow+.lineRow,#dashboard .toolRow+.toolRow{border-top:1px solid var(--line);border-radius:0}
+.more{width:100%}
+#shortcuts .blockTitle{margin-bottom:5px}
+.toolRow{width:100%;text-align:left;min-height:57px;padding:8px 0;gap:11px;font-weight:500}
+.toolRow i{display:grid;place-items:center;width:32px;height:32px;border-radius:9px;flex:none;color:white}
+.toolRow span{white-space:nowrap}
+.toolRow small{font-size:13px;font-weight:400;white-space:nowrap;margin-left:auto;min-width:0;text-overflow:ellipsis;overflow:hidden}
+.toolGrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+.toolGrid button{font-size:13px;font-weight:500;display:flex;flex-direction:column;padding:7px 0;gap:8px}
+.toolGrid svg.icon{color:var(--violet);height:23px;width:23px}
+#firstRun p,#firstHelp p{color:var(--dim);margin:10px 0 18px}
+#firstRun h2{font-size:20px;margin-top:18px}
+#firstRun ol{padding:0;list-style:none;counter-reset:steps;display:grid;gap:12px}
+#firstRun li{display:flex;align-items:center;gap:10px;counter-increment:steps}
+#firstRun li:before{content:counter(steps);background:var(--soft);color:var(--violet);border-radius:50%;width:24px;height:24px;display:grid;place-items:center;font-size:12px;font-weight:650}
+#firstRun button{width:100%;margin-top:14px}
+#dashboard .tip{margin-bottom:0}
+.summary .tile,.summary .start,.stats i{color:var(--violet);background:var(--soft);border-color:var(--soft)}
+#analytics{margin:0 0 18px}
+#analytics .grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+#analytics .legend span:before{background:var(--blue)}
+#welcome{width:min(418px,92vw);display:block;background:var(--surface);border:1px solid var(--line);box-shadow:0 10px 50px #112e430d;margin:clamp(18px,11vh,120px) auto;border-radius:19px}
+.intro{background:none;padding:32px 32px 0}
+#login{padding:24px 32px 32px}
+#login h2{font-size:21px}
+#login label{margin:18px 0}
+#login label small{display:block;margin:2px 0}
+#pages{display:flex;align-items:center;padding:0;list-style:none;gap:10px;counter-reset:page;margin:8px 0 22px}
+#pages li{display:flex;gap:6px;align-items:center;flex:1;counter-increment:page;color:var(--dim);font-size:13px}
+#pages li:before{content:counter(page);font-size:12px;display:grid;place-items:center;border-radius:50%;background:var(--bg);width:24px;height:24px}
+#pages li[aria-current]{font-weight:650;color:var(--violet)}
+#pages li[aria-current]:before{background:#007f81;color:white}
+#config fieldset h3{margin:6px 0}
+#preset{background:var(--soft);border-radius:10px;padding:13px}
+#preset summary{font-weight:600}
+#preset small{display:block;margin-top:8px}
+.stepActions{margin-top:20px;gap:12px}
+.stepActions button{flex:1;min-height:44px}
+#config .muted{font-size:13px}
+@media(max-width:1160px){
+.canvas{padding-left:20px;padding-right:20px}.topline{margin:0 -20px 22px}
+#dashboard .card{padding:17px}.board{grid-template-columns:1.18fr 1fr}.sysItem{padding:10px}
+}
+@media(max-width:900px){
+#app aside{width:100%;padding:0 16px;min-height:54px;overflow:visible;background:var(--surface);border-bottom:1px solid var(--line)}
+aside .logo{height:54px;min-height:54px;font-size:20px}
+aside .logo svg{width:28px;height:28px}
+.foot .local,nav #navRules,nav #navGraphs,nav #navPool,#pageName{display:none}
+#app nav{background:var(--surface);grid-template-columns:repeat(4,minmax(0,1fr));gap:0}
+#app nav button{min-width:0;gap:5px;white-space:nowrap;padding:8px 0;font-size:12px;color:var(--dim)}
+#app #logout{padding:7px 0 7px 10px;gap:6px;color:var(--dim);font-size:12px}
+#app nav .active{color:var(--violet);box-shadow:none}
+#app nav .active .icon{stroke-width:2.4}
+.topline{background:none;border:0;margin:0;padding:0;height:49px;gap:4px}
+#stamp{margin-right:auto}
+.canvas{margin-left:0;padding-bottom:calc(96px + env(safe-area-inset-bottom))}
+}
+@media(max-width:800px),(min-width:901px) and (max-width:1000px){
+.board{grid-template-columns:minmax(0,1fr)}.boardCol{display:contents}
+#overview,#firstRun{order:1}#quickTools{order:2}#shortcuts{order:3}#lineTable{order:4}#systemCard{order:5}#firstHelp{order:2}
+#quickTools .blockTitle{display:none}
+}
+@media(max-width:650px){
+.canvas{padding-inline:12px}
+#dashboard .card{padding:16px}
+.board{gap:12px}
+#dashboard #quickTools{padding:9px 6px}
+#quickTools button{font-size:12px}
+.speeds{gap:16px;margin:19px 0 12px}
+.rate strong{font-size:24px}
+.rate canvas{height:47px}
+.rate>small{font-size:11px}
+.rate b{font-size:12px}
+.trendLink{font-size:11px}
+#activePick{font-size:16px}
+#analytics .grid{grid-template-columns:1fr}
+#pages{gap:4px}
+#pages li{font-size:12px;gap:4px}
+.tableLabels,.lineRow{grid-template-columns:minmax(0,1fr) 86px 16px;padding-inline:8px}
+.tableLabels span:nth-child(3),.lineRow span:nth-child(3){display:none}
+#login{padding:20px 22px 24px}.intro{padding:23px 22px 0}
+#power{width:46px}
+#pages li:before{width:21px;height:21px}
+}
+@media(max-width:360px){
+#app nav button{font-size:11px}
+#dashboard .card{padding:13px}
+.sysItem div{font-size:11px}.sysItem svg.icon{display:none}
+.lineHero{gap:9px}.lineMeta{font-size:11px}
+.wanLogo{width:38px;height:38px}.wanLogo .icon{width:23px}
+#activePick{font-size:15px}
+#pages li{font-size:11px}
+}
+#login code{display:block;overflow-wrap:anywhere;font-size:13px;padding:10px;background:var(--bg);border-radius:7px}
+#login summary{font-size:13px}
+#connectPhone{max-width:min(430px,100vw);padding:22px}
+#connectPhone .flex button:not(.push){flex:1;font-size:13px;white-space:nowrap;padding:10px 6px}
+.phoneRoute{padding:14px 16px;background:var(--bg);display:grid;gap:4px;overflow-wrap:anywhere;border-radius:10px;margin:16px 0}
+#nodeCode{display:block;margin:16px auto 0;width:min(100%,225px);image-rendering:pixelated}
+#phoneMessage{text-align:center;color:var(--violet)}
+#fullSub{background:none;border:0;margin:8px auto 0}
+#dashboard .lineRow{display:grid}
+.night #app nav .active{background:#20454b;color:#83e3d7}
+.night #mainState.ok{color:var(--green)}
+.night #mainState.bad{color:#ff939e}
+#dashboard .rate>small{justify-content:space-between}
+#dashboard .toggle:after{top:13px}
+#dashboard .sysItem{display:flex;flex-direction:column;justify-content:space-between}
+#dashboard .sysItem meter{margin-bottom:5px}
+@media(max-width:650px){#connectPhone{max-width:none;padding:18px 16px calc(20px + env(safe-area-inset-bottom))}.rate>small b{font-size:11px}}
 </style>
 <body>
 <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
-<symbol id="mark" viewBox="0 0 40 40"><g fill="none" stroke-width="5" stroke-linecap="round"><path stroke="#a7a0ff" d="M5 24 16 9Q20 4 24 9L35 24"/><path stroke="#59e2d2" d="M5 16 16 31Q20 36 24 31L35 16"/></g></symbol>
-<symbol id="orbit" viewBox="0 0 360 230"><g fill="none" stroke="#b5baff" stroke-opacity=".33" stroke-width="1.2" transform="translate(177 120) rotate(-24)">
-<ellipse rx="140" ry="50"/><ellipse rx="140" ry="65" transform="rotate(17)"/><ellipse rx="140" ry="80" transform="rotate(32)"/><ellipse rx="140" ry="95" transform="rotate(49)"/><circle r="104"/><circle r="72"/><circle r="36"/><g fill="#70e4d6" stroke="none"><circle r="5" cx="-140"/><circle cx="140" r="4"/><circle cy="-72" r="4"/><circle r="8"/></g></g></symbol>
+<symbol id="mark" viewBox="0 0 40 40"><rect x="1" y="1" width="38" height="38" rx="12" fill="#008d91"/><g fill="none" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path stroke="white" d="M8 23L17 12Q20 8 23 12L32 23"/><path stroke="#9ef2dc" d="M8 16L17 27Q20 31 23 27L32 16"/></g></symbol>
 </defs></svg>
 <main>
 <div id="welcome">
-<div class="intro"><div class="logo"><svg><use href="#mark"/></svg>iWAN</div><h1>专线网关</h1><span>Linux Gateway</span><svg class="art" viewBox="0 0 360 230"><use href="#orbit"/></svg></div>
-<form id="login"><h2>登录网关</h2><p class="muted">请通过 SSH 隧道访问管理面板</p><label>管理密钥<input id="key" type="password" placeholder="输入管理密钥" autocomplete="off" required></label><label>动态码 <small>仅在启用二次验证时填写</small><input id="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 位验证码"></label><button class="primary">登录</button><p id="loginError" role="alert"></p></form></div>
+<div class="intro"><div class="logo"><svg><use href="#mark"/></svg>iWAN<span>专线网关</span></div></div>
+<form id="login"><h2>登录网关</h2><p class="muted">通过 SSH 隧道访问，使用 VPS 管理密钥登录。</p><label>管理密钥<input id="key" type="password" placeholder="输入管理密钥" autocomplete="off" required></label><label>动态码 <small>仅在启用二次验证时填写</small><input id="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 位验证码"></label><button class="primary">登录</button><details><summary>在哪里查看管理密钥？</summary><p class="muted">在自己的 VPS 终端执行下方命令，密钥仅供自用。</p><code>sudo cat /etc/iwan-gateway/admin.key</code></details><p id="loginError" role="alert"></p></form></div>
 <div id="app" hidden>
 <aside>
-<div class="logo"><svg><use href="#mark"/></svg>iWAN <span>网关管理</span></div>
-<div class="navLabel">控制台</div>
-<nav><button class="active" id="routesTab" data-icon="route">线路管理</button><button id="userTab" data-icon="users">用户与调度</button><button id="exportTab" data-icon="feed">客户端与订阅</button></nav>
-<svg class="art" viewBox="0 0 360 230"><use href="#orbit"/></svg>
-<div class="foot"><small>Linux Gateway</small><button id="logout" data-icon="logout" hidden>退出管理</button></div>
+<div class="logo"><svg><use href="#mark"/></svg>iWAN<span>专线网关</span></div>
+<nav aria-label="主要导航">
+<div class="navLabel">常用</div>
+<button class="active" id="homeTab" data-icon="home">仪表盘</button>
+<button id="routesTab" data-icon="route">线路管理</button>
+<button id="exportTab" data-icon="feed">客户端与订阅</button>
+<div class="navLabel">线路工具</div>
+<button id="navPool" data-icon="layers">落地节点</button>
+<button id="navRules" data-icon="split">分流规则</button>
+<button id="navGraphs" data-icon="pulse">流量监控</button>
+<div class="navLabel">管理</div>
+<button id="userTab" data-icon="users">用户与调度</button>
+</nav>
+<div class="foot"><span class="local" data-icon="lock">本机管理</span><button id="logout" data-icon="logout" hidden>退出管理</button></div>
 </aside>
 <div class="canvas">
-<div class="topline"><span class="local" data-icon="lock">本机管理</span><span id="stamp"></span><button id="theme">深色</button></div>
-<section id="routes">
-<div class="heading"><h1>线路管理</h1><button id="refresh" data-icon="refresh" aria-label="刷新" title="刷新"></button><button id="add" data-icon="plus" class="primary">新增线路</button></div>
+<header class="topline"><strong id="pageName" data-icon="home">仪表盘</strong><span id="stamp"></span><button id="refresh" data-icon="refresh" aria-label="刷新" title="刷新"></button><button id="theme"></button></header>
+<section id="dashboard" aria-label="仪表盘">
+<div class="board">
+<div class="boardCol"><article class="card" id="firstRun">
+<div class="setupMark" data-icon="route"></div>
+<h2>添加第一条专线</h2>
+<p>准备好派网提供的 iwan.conf 文件，或服务器地址、端口和路径标签。</p>
+<ol><li>导入线路参数</li><li>填写派网账号</li><li>设置手机入口</li></ol>
+<button id="firstAdd" class="primary" data-icon="plus">添加线路</button>
+</article>
+<article class="card" id="overview">
+<div class="flex lineHero"><div class="wanLogo" data-icon="waves"></div>
+<div class="pickLine"><select id="activePick" aria-label="选择仪表盘线路"></select>
+<div class="lineMeta"><span id="mainState" role="status"></span><span id="interfaceName"></span></div></div>
+<button class="toggle" id="power" role="switch" aria-label="启动线路" aria-checked="false"></button></div>
+<div class="speeds">
+<div class="rate rx"><div data-icon="down">接收</div><strong id="rxValue">—</strong><canvas id="rxGraph" aria-label="接收速率趋势"></canvas><small>累计接收 <b id="rxTotal">—</b></small></div>
+<div class="rate tx"><div data-icon="up">发送</div><strong id="txValue">—</strong><canvas id="txGraph" aria-label="发送速率趋势"></canvas><small>累计发送 <b id="txTotal">—</b></small></div>
+</div>
+<button class="trendLink" id="viewTrend"><span id="sampleHint">等待接口采样</span><span data-icon="right">流量详情</span></button>
+</article>
+<article class="card" id="lineTable">
+<div class="blockTitle"><h2>我的专线 <small id="lineCount"></small></h2><button id="quickAdd" class="textBtn" data-icon="plus">添加线路</button></div>
+<div class="tableLabels"><span>线路名称</span><span>服务状态</span><span>落地节点</span><span></span></div>
+<div id="lineList"></div>
+<button id="allLines" class="more">查看全部线路</button>
+</article>
+
+</div><div class="boardCol"><article class="card" id="systemCard">
+<div class="blockTitle"><h2 data-icon="server">网关状态</h2><small id="uptime"></small></div>
+<div id="sysStats"></div>
+</article>
+<article class="card" id="shortcuts">
+<div class="blockTitle"><h2>线路与服务</h2><small id="toolsLabel"></small></div>
+<div id="toolRows"></div>
+</article>
+<article class="card" id="quickTools">
+<div class="blockTitle"><h2>快捷操作</h2></div>
+<div class="toolGrid">
+<button id="quickImport" data-icon="download">导入落地</button>
+<button id="quickDNS" data-icon="globe">加密 DNS</button>
+<button id="quickEdit" data-icon="gear">线路设置</button>
+<button id="quickExport" data-icon="qr">手机连接</button>
+</div></article>
+<article class="card" id="firstHelp"><h2>手机怎么连接？</h2>
+<p>启动专线后，点「手机连接」复制节点或扫码。需要多条线路时，在「客户端与订阅」选择相应的客户端。</p>
+<small>账号密码用于拨号。首次接入还需要服务商提供的 Linux 线路参数。</small></article></div>
+</div>
+<p class="tip" data-icon="info">状态来自本机网卡和进程。公网与 UDP 连通性需单独验证。</p>
+</section>
+<section id="routes" hidden>
+<div class="heading"><h1>线路管理</h1><button id="add" data-icon="plus" class="primary">新增线路</button></div>
 <div class="stats"><div class="card"><i data-icon="server"></i><small>全部线路</small><strong id="total">—</strong></div><div class="card"><i data-icon="pulse"></i><small>接口就绪</small><strong id="ready">—</strong></div><div class="card"><i data-icon="link"></i><small>代理运行</small><strong id="active">—</strong></div></div>
 <details id="analytics" class="card" hidden>
 <summary>网络趋势与落地用量</summary>
@@ -269,6 +528,16 @@ dialog form,#distribution{padding:0 18px calc(19px + env(safe-area-inset-bottom)
 <div id="guide" hidden class="card"><h3>手机策略组</h3><p>游戏默认固定首条主线路，国内网络默认直连，其他业务跟随出口。固定端口只走对应落地。</p></div>
 <div class="card"><h3>密钥安全</h3><p>文件和链接含访问凭据。重置后旧链接失效，已下载的节点仍需单独换密钥。</p><button id="rotate" class="red">重置所有订阅链接</button></div>
 </div></div></section></div></div></main>
+<dialog id="connectPhone" aria-labelledby="phoneTitle">
+<div class="flex"><h2 id="phoneTitle">手机连接</h2><button id="phoneClose" class="push">关闭</button></div>
+<div class="phoneRoute"><strong id="phoneName"></strong><small id="phonePort"></small></div>
+<p id="phoneWarning" class="notice"></p>
+<p class="muted">使用支持 SS 的客户端扫描二维码，或复制链接后从剪贴板导入。链接包含此线路的访问密钥，请勿转发。</p>
+<div class="flex"><button class="primary" id="copyNode" data-icon="link">复制节点链接</button><button id="showNode" data-icon="qr">显示二维码</button></div>
+<img id="nodeCode" alt="当前线路 SS 节点二维码" hidden>
+<p id="phoneMessage" role="status"></p>
+<button id="fullSub" class="textBtn">需要全部线路？前往客户端与订阅 →</button>
+</dialog>
 <dialog id="switches">
 <div class="flex"><h2 id="switchTitle"></h2><button class="push" onclick="$('switches').close()">关闭</button></div>
 <p>更改立即作用于新连接。已有连接继续使用原出口。核心重启或重连后恢复启动值。固定端口和自定义规则保持不变。</p>
@@ -313,30 +582,33 @@ dialog form,#distribution{padding:0 18px calc(19px + env(safe-area-inset-bottom)
 <p class="muted">二维码含个人访问密钥，请勿公开。需要配置 HTTPS 反向代理。</p><div class="flex"><button id="userCopy">复制链接</button><button id="qr">显示二维码</button><button onclick="$('distribution').close()">关闭</button></div>
 <img id="qrImage" alt="个人订阅二维码" hidden style="width:100%;max-width:340px"><p id="distError"></p></dialog>
 <dialog id="edit"><form id="config"><div class="flex"><h2 id="title">新增线路</h2><button class="push" type="button" id="close">关闭</button></div>
-<div class="grid">
+<ol id="pages"><li>线路参数</li><li>账号认证</li><li>手机入口</li></ol>
+<fieldset id="step1">
 <details class="sub" id="preset">
 <summary>从官方 iwan.conf 读取线路</summary>
 <label>本机文件<input type="file" id="presetFile" accept=".conf,.ini,text/plain"></label>
 <label id="choosePreset" hidden>选择线路<select id="presetChoice"></select></label>
 <small id="presetText">文件仅在浏览器读取，不上传原文件或旧账号密码。SR 密钥需另填。</small></details>
-<h3 class="sub">入口与路径</h3>
+<div class="grid"><h3 class="sub">核对服务商提供的线路参数</h3>
 <label>隧道接口<input name="name" pattern="iwan[0-9]{1,4}" required></label>
 <label>服务器 IP<input name="server" required></label>
 <label>派网 UDP 端口<input name="port" type="number" min="1" max="65535" required></label>
 <label>路径标签 srlinks<input name="srlinks" type="number" min="1" max="65535" required></label>
-<h3 class="sub">隧道认证</h3>
+</div><small>没有配置文件时，可手动填写。路径标签由服务商提供。</small></fieldset>
+<fieldset id="step2"><div class="grid"><h3 class="sub">派网账号</h3>
 <label>隧道用户名<input name="username" autocomplete="off"></label>
 <label>隧道密码<input type="password" name="password" autocomplete="new-password"></label>
 <label>MTU（与对端一致）<input name="mtu" type="number" min="1280" max="1500" required></label>
 <label>隧道加密<select name="encrypt"><option value="1">启用</option><option value="0">不启用</option></select></label>
 <label>SR 密钥（可选）<input name="srpassword" type="password" autocomplete="new-password"></label>
-<h3 class="sub">代理入口</h3>
+</div><small id="editHelp">编辑时留空用户名或密码，可沿用原值。</small></fieldset>
+<fieldset id="step3"><div class="grid"><h3 class="sub">手机连接到这台 VPS</h3>
 <label>客户端连接的公网 IP<input name="public" required></label>
 <label>VPS 本地监听 IP<input name="listen" required></label>
 <label>代理端口<input name="listen_port" type="number" min="1024" max="65535" required></label>
 </div>
-<p class="muted">保存不会启动服务。编辑时账号和密码留空表示保留原值。127.0.0.1 仅供本机使用。开放监听前请限制防火墙来源。</p>
-<p class="notice" id="formError" hidden></p><button class="primary">校验并保存</button></form></dialog>
+<p class="muted">127.0.0.1 仅限本机。手机直连请填写 VPS 的网卡地址，并先用防火墙限制访问来源。保存后需手动启动。</p></fieldset>
+<p class="notice" role="alert" id="formError" hidden></p><div class="flex stepActions"><button type="button" id="prevStep">上一步</button><button type="submit" class="primary" id="nextStep">下一步</button></div></form></dialog>
 <dialog id="settings"><form id="options" autocomplete="off">
 <div class="flex"><h2 id="heading"></h2><button class="push" type="button" id="cancel">关闭</button></div>
 <fieldset id="splitFields" class="grid"><h3 class="sub">预设业务</h3></fieldset>
@@ -486,15 +758,236 @@ async function api(op,data={}){
  if(!r.ok)throw Error((await r.json()).error||'请求失败')
  return download?r.blob():r.json()
 }
-function tab(isExport,users=false){
+let pageId='dashboard',focusLine='',sampleBusy=false
+const sections={dashboard:['homeTab','仪表盘','home'],routes:['routesTab','线路管理','route'],exports:['exportTab','客户端与订阅','feed'],customers:['userTab','用户与调度','users']}
+function visit(id){
+ pageId=id
+ for(const [section,[tab]] of Object.entries(sections)){
+ $(section).hidden=section!==id
+ $(tab).classList.toggle('active',section===id)
+ if(section===id)$(tab).setAttribute('aria-current','page')
+ else $(tab).removeAttribute('aria-current')
+ }
+ $('pageName').textContent=sections[id][1];icon($('pageName'),sections[id][2])
+ if(id==='routes')drawCharts()
+ if(id==='dashboard')drawDashboard()
  window.scrollTo(0,0)
- $('customers').hidden=!users;$('userTab').classList.toggle('active',users)
- if(users){$('routes').hidden=$('exports').hidden=true;$('routesTab').classList.remove('active');$('exportTab').classList.remove('active');return}
- $('routes').hidden=isExport;$('exports').hidden=!isExport
- $('routesTab').classList.toggle('active',!isExport);$('exportTab').classList.toggle('active',isExport)
 }
-$('userTab').onclick=()=>tab(false,true)
-$('routesTab').onclick=()=>tab(false);$('exportTab').onclick=()=>tab(true)
+for(const [id,[tab]] of Object.entries(sections))$(tab).onclick=()=>visit(id)
+function selected(){
+ const lines=state.lines
+ return lines.find(l=>l.name===focusLine)||lines.find(l=>l.ready&&l.proxy==='active')||lines[0]
+}
+function stoppedLine(l){return [l.tunnel,l.proxy].every(s=>['inactive','failed'].includes(s))}
+function lineStatus(l){
+ const states=[l.tunnel,l.proxy]
+ if(states.includes('failed'))return ['服务异常','bad']
+ if(states.includes('unknown'))return ['状态未知','']
+ if(states.includes('deactivating'))return ['停止中','']
+ if(states.includes('activating'))return ['启动中','']
+ if(stoppedLine(l))return ['已停止','']
+ if(!l.ready)return ['等待接口','']
+ if(l.proxy!=='active')return ['代理未运行','']
+ return ['接口就绪','ok']
+}
+function jump(target,l=selected()){
+ if(!l){showForm();return}
+ activeLine=focusLine=l.name
+ linePage=target
+ $('lineFilter').value='all';$('lineSearch').value=''
+ lines();visit('routes')
+ const detail=$('rows').querySelector('.detail')
+ if(detail)reveal(detail.parentElement)
+}
+function trends(){
+ if(!selected()){showForm();return}
+ visit('routes');$('chartLine').value=selected().name
+ $('analytics').open=true;drawCharts()
+}
+$('firstAdd').onclick=$('quickAdd').onclick=()=>showForm()
+$('navGraphs').onclick=$('viewTrend').onclick=trends
+$('navRules').onclick=()=>jump('业务分流')
+$('navPool').onclick=()=>jump('落地池')
+$('quickEdit').onclick=()=>jump('设置')
+let phoneVersion=0,codeTimer
+function hideCode(){
+ clearTimeout(codeTimer)
+ ++phoneVersion
+ $('nodeCode').hidden=true;$('nodeCode').removeAttribute('src')
+ $('showNode').lastChild.textContent='显示二维码'
+ $('phoneMessage').textContent=''
+}
+$('quickExport').onclick=()=>{
+ const l=selected(),local=l.listen==='127.0.0.1'||l.listen==='::1'
+ hideCode()
+ $('phoneName').textContent=l.label||l.name
+ $('phonePort').textContent=address(l.public,l.listen_port)
+ $('phoneWarning').hidden=!local&&l.ready&&l.proxy==='active'
+ $('phoneWarning').textContent=local?'当前仅本机监听。先在「线路设置 → 编辑线路」修改监听地址并限制防火墙来源。':'线路尚未就绪。可先导入节点，启动线路后再连接。'
+ $('connectPhone').showModal()
+}
+$('phoneClose').onclick=()=>$('connectPhone').close()
+$('connectPhone').onclose=hideCode
+$('fullSub').onclick=()=>{$('connectPhone').close();visit('exports')}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)hideCode()})
+async function phoneNode(qr){
+ if(qr&&!$('nodeCode').hidden){hideCode();return}
+ const version=++phoneVersion
+ $('phoneMessage').textContent='正在读取…'
+ const valid=()=>version===phoneVersion&&$('connectPhone').open&&!document.hidden
+ try{
+ const result=await api('node-link',{name:selected().name,qr})
+ if(!valid())return
+ if(qr){
+ $('nodeCode').src='data:image/png;base64,'+result.png
+ $('nodeCode').hidden=false
+ clearTimeout(codeTimer);codeTimer=setTimeout(hideCode,60000)
+ $('showNode').lastChild.textContent='隐藏二维码'
+ $('phoneMessage').textContent='60 秒后自动隐藏'
+ $('nodeCode').scrollIntoView({block:'nearest'})
+ }else{
+ await navigator.clipboard.writeText(result.link)
+ if(valid())$('phoneMessage').textContent='已复制，请在手机客户端导入。'
+ }
+ }catch(e){if(valid())$('phoneMessage').textContent=qr?'二维码生成失败，请检查 qrencode 或复制链接。':'无法复制，请允许剪贴板访问或使用二维码。'}
+}
+$('showNode').onclick=()=>phoneNode(true)
+$('copyNode').onclick=()=>phoneNode(false)
+
+$('quickImport').onclick=()=>{
+ const l=selected()
+ if(l.follow){jump('落地池',l);tell('请在来源线路导入落地');return}
+ if(!stoppedLine(l)){tell('导入前请先停止当前线路');return}
+ batch(l)
+}
+$('quickDNS').onclick=()=>{
+ const l=selected()
+ if(stoppedLine(l))options(l,'dns')
+ else{jump('设置',l);tell('修改 DNS 前请先停止线路')}
+}
+$('allLines').onclick=()=>{$('lineFilter').value='all';$('lineSearch').value='';lines();visit('routes')}
+$('activePick').onchange=e=>{focusLine=e.target.value;drawDashboard()}
+$('power').onclick=async()=>{
+ const l=selected(),stop=!stoppedLine(l)
+ $('power').disabled=true
+ try{await lineAction(l,stop?'stop':'start',stop?'停止':'启动')}
+ finally{drawDashboard()}
+}
+function sysStats(){
+ const host=state.host,list=state.lines
+ const box=$('sysStats');box.replaceChildren()
+ $('uptime').textContent=host.uptime==null?'Linux':'已运行 '+(host.uptime>=86400?Math.floor(host.uptime/86400)+' 天 ':'')+Math.floor(host.uptime/3600)%24+' 时 '+Math.floor(host.uptime/60)%60+' 分'
+ const stats=[['pulse','负载',host.load,'1 分钟平均'],['chip','内存',host.memory+'%',host.memory],
+ ['disk','磁盘',host.disk==null?'—':host.disk+'%',host.disk??'暂无数据'],['link','代理',list.filter(l=>l.proxy==='active').length+' / '+list.length,'运行中 / 全部']]
+ for(const [key,title,val,more] of stats){
+ const tile=node(box,'div','sysItem'),label=node(tile,'div','',title)
+ icon(label,key);node(label,'b','',val)
+ if(typeof more==='number'){
+ const progress=node(tile,'meter');progress.max=100;progress.value=more;progress.setAttribute('aria-label',title+'占用')
+ }else node(tile,'small','',more)
+ }
+}
+function graph(direction,points){
+ const canvas=$(direction+'Graph'),width=canvas.clientWidth,h=canvas.clientHeight
+ if(!width||!h)return
+ const r=window.devicePixelRatio||1
+ canvas.width=width*r;canvas.height=h*r
+ const ctx=canvas.getContext('2d'),color=getComputedStyle(canvas).color
+ ctx.scale(r,r)
+ ctx.strokeStyle=getComputedStyle(document.documentElement).getPropertyValue('--line')
+ ctx.setLineDash([3,4]);ctx.lineWidth=1
+ for(const y of [5,h/2,h-3]){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(width,y);ctx.stroke()}
+ ctx.setLineDash([])
+ const values=points.map(p=>p[direction]),peak=Math.max(1,...values.filter(Number.isFinite))
+ const last=points.at(-1)?.time,span=Math.max(1,last-points[0]?.time)
+ let prev=null
+ const fill=ctx.createLinearGradient(0,0,0,h)
+ fill.addColorStop(0,color);fill.addColorStop(1,'transparent')
+ for(const row of points){
+ const value=row[direction]
+ if(!Number.isFinite(value)){prev=null;continue}
+ const x=width-4-(width-8)*(last-row.time)/span,y=h-4-(h-10)*value/peak
+ if(prev&&row.time-prev.time<45000){
+ ctx.beginPath();ctx.moveTo(prev.x,prev.y)
+ const mid=(prev.x+x)/2
+ ctx.bezierCurveTo(mid,prev.y,mid,y,x,y)
+ ctx.lineWidth=2;ctx.strokeStyle=color;ctx.stroke()
+ ctx.lineTo(x,h);ctx.lineTo(prev.x,h);ctx.closePath();ctx.fillStyle=fill;ctx.globalAlpha=.24;ctx.fill();ctx.globalAlpha=1
+ }
+ prev={x,y,time:row.time}
+ }
+ if(prev){ctx.fillStyle=color;ctx.beginPath();ctx.arc(prev.x,prev.y,3,0,Math.PI*2);ctx.fill()}
+}
+function paintTraffic(l){
+ if(pageId!=='dashboard'||!l)return
+ const rows=(historyRows.get(l.name)||[]).slice(-40)
+ const latest=rows.at(-1)
+ for(const [i,key] of ['rx','tx'].entries()){
+ const value=latest?.[key],el=$(key+'Value')
+ el.textContent='—'
+ if(Number.isFinite(value)){
+ const [n,unit]=bytes(value).split(' ')
+ el.textContent=Number(n).toLocaleString('zh-CN',{maximumFractionDigits:1})
+ node(el,'small','',unit+'/s')
+ }
+ $(key+'Total').textContent=bytes(l.traffic[i]);graph(key,rows)
+ }
+ $('sampleHint').textContent=Number.isFinite(latest?.rx)?(l.ready?'接口速率 · 每 3 秒采样':'接口计数变化'):stoppedLine(l)?'启动后显示流量趋势':l.ready?'等待下一次采样':'暂无接口数据'
+}
+function drawDashboard(){
+ const l=selected(),list=state.lines
+ for(const id of ['firstRun','firstHelp'])$(id).hidden=!!l
+ for(const id of ['overview','lineTable','shortcuts','quickTools'])$(id).hidden=!l
+ for(const id of ['navRules','navPool','navGraphs'])$(id).disabled=!l
+ sysStats()
+ if(!l)return
+ focusLine=l.name
+ const rail=(list.length<=2?$('lineTable'):$('shortcuts')).parentElement
+ if($('quickTools').parentElement!==rail)rail.append($('quickTools'))
+ const pick=$('activePick')
+ const labels=list.map(item=>item.label||item.name)
+ if(pick.options.length!==list.length||list.some((item,i)=>pick.options[i].value!==item.name||pick.options[i].text!==labels[i]))
+ pick.replaceChildren(...list.map((item,i)=>new Option(labels[i],item.name)))
+ pick.value=l.name
+ $('interfaceName').textContent=l.name
+ const [status,cls]=lineStatus(l)
+ $('mainState').textContent=status;$('mainState').className=cls
+ const on=!stoppedLine(l)
+ $('power').setAttribute('aria-checked',String(on))
+ $('power').disabled=['unknown','activating','deactivating'].some(x=>[l.proxy,l.tunnel].includes(x))
+ $('power').title=(on?'停止':'启动')+' '+(l.label||l.name)
+ $('power').setAttribute('aria-label',$('power').title)
+ $('lineCount').textContent=list.length
+ $('toolsLabel').textContent=l.label||l.name
+ const table=$('lineList');table.replaceChildren()
+ for(const x of list.slice(0,5)){
+ const [label,style]=lineStatus(x)
+ const row=button(table,'',()=>jump('概览',x),'lineRow')
+ const cell=node(row,'span')
+ node(cell,'b','',x.label||x.name);node(cell,'small','',x.label?x.name:'端口 '+x.listen_port)
+ node(row,'span','badge '+style,label)
+ node(row,'span','',x.pool.length?x.pool.length+' 个':'专线直出')
+ icon(row,'right')
+ }
+ $('allLines').hidden=list.length<=5
+ const items=$('toolRows');items.replaceChildren()
+ function tool(key,color,title,desc,fn){
+ const row=button(items,'',fn,'toolRow')
+ const tile=node(row,'i');icon(tile,key);tile.style.background=color
+ node(row,'span','',title);node(row,'small','',desc);icon(row,'right')
+ }
+ const count=Object.keys(l.policy).length+(l.custom||'').split('\n').filter(x=>x.trim()&&!x.trim().startsWith('#')).length
+ tool('layers','#307fee','落地节点',l.pool.length?l.pool.length+' 个节点':'专线直出',()=>jump('落地池'))
+ tool('split','#12aa82','业务分流',count?count+' 条规则':'未设置',()=>jump('业务分流'))
+ tool('pulse','#f0a13a','实时连接',!l.control_port?'未开启':l.proxy==='active'?'查看连接':'未运行',()=>{
+ if(l.control_port&&l.proxy==='active')connections(null,l)
+ else if(!l.control_port&&stoppedLine(l))options(l,'monitor')
+ else{jump('设置');tell(l.control_port?'请先启动线路':'停止线路后可开启实时管理')}
+ })
+ tool('route','#6e79de','默认出口',l.balance?'落地调度':l.pool[0]?.title||'专线直出',()=>jump('业务分流'))
+ tool('gear','#73879b','隧道服务',units[l.tunnel],()=>jump('概览'))
+ paintTraffic(l)
+}
 let presetExtra={},readVersion=0
 function resetPreset(){
  ++readVersion
@@ -556,6 +1049,22 @@ $('presetFile').onchange=async()=>{
  choice.onchange()
  }catch(e){$('presetText').textContent=e.message}
 }
+let currentStep=1
+function goStep(n){
+ currentStep=n
+ for(let i=1;i<=3;i++){
+ $('step'+i).hidden=i!==n
+ const step=$('pages').children[i-1]
+ if(i===n)step.setAttribute('aria-current','step')
+ else step.removeAttribute('aria-current')
+ }
+ $('prevStep').hidden=n===1
+ $('nextStep').textContent=n===3?'校验并保存':'下一步'
+ $('editHelp').hidden=mode!=='edit'
+ $('formError').hidden=true;$('edit').scrollTop=0
+}
+$('prevStep').onclick=()=>goStep(Math.max(1,currentStep-1))
+$('config').noValidate=true
 function showForm(line){
  mode=line?'edit':'create'
  const f=$('config');f.reset();resetPreset();$('preset').hidden=!!line
@@ -565,14 +1074,28 @@ function showForm(line){
  }
  f.elements.namedItem('name').readOnly=!!line
  for(const k of ['username','password'])f.elements.namedItem(k).required=!line
- $('title').textContent=line?'编辑 '+line.name:'新增线路';$('formError').hidden=true;$('edit').showModal();$('edit').scrollTop=0
+ $('title').textContent=line?'编辑 '+line.name:'新增线路';goStep(1);$('edit').showModal();$('edit').scrollTop=0
 }
 $('close').onclick=()=>$('edit').close()
 $('edit').onclose=()=>{resetPreset();$('config').reset()}
 $('config').onsubmit=async e=>{
  e.preventDefault()
- try{await api(mode,{...presetExtra,...Object.fromEntries(new FormData(e.target))});$('edit').close();tell('配置已保存');await refresh()}
- catch(err){showError('formError',err.message)}
+ for(let i=1;i<=currentStep;i++){
+ const field=[...$('step'+i).elements].find(input=>input.willValidate&&!input.validity.valid)
+ if(field){if(i!==currentStep)goStep(i);field.reportValidity();return}
+ }
+ if(currentStep<3){goStep(currentStep+1);return}
+ const data={...presetExtra,...Object.fromEntries(new FormData(e.target))}
+ const creating=mode==='create'
+ $('prevStep').disabled=$('nextStep').disabled=true
+ try{
+ await api(mode,data);$('edit').close()
+ if(creating)focusLine=data.name
+ await refresh()
+ if(creating&&pageId==='dashboard')drawDashboard()
+ tell(creating?'已保存线路，可打开开关启动':'配置已保存')
+ }catch(err){showError('formError',err.message)}
+ finally{$('prevStep').disabled=$('nextStep').disabled=false}
 }
 $('add').onclick=()=>showForm()
 const units={active:'运行',inactive:'停止',failed:'失败',unknown:'未知',activating:'启动中',deactivating:'停止中'}
@@ -955,6 +1478,18 @@ function distribute(u){
  $('distribution').showModal()
 }
 const shapes={
+ qr:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14v3h3v4m4 0v-3m-7 3h.1M18 14h3M6.5 6.5h.1m11 0h.1m-11 11h.1',
+ home:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+ waves:'M2 8q10-9 20 0M5.5 12q6.5-6 13 0M9 16q3-3 6 0M12 20v-.2',
+ split:'M5 20v-4q0-4 4-4h6q4 0 4-4V3m-4 4 4-4 4 4M5 12V3m-4 4 4-4 4 4',
+ layers:'M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5',
+ gear:'M9 4l1-2h4l1 2 2 1 2-.3 2 3.5-1.4 1.8v4l1.4 1.8-2 3.5-2-.3-2 1-1 2h-4l-1-2-2-1-2 .3-2-3.5 1.4-1.8v-4L3 8.2l2-3.5 2 .3zM16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
+ globe:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M2 12h20M12 2c-6 5-6 15 0 20 6-5 6-15 0-20',
+ moon:'M21 14A9.5 9.5 0 0 1 10 3 9.5 9.5 0 1 0 21 14Z',
+ sun:'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 1v2m0 18v2M1 12h2m18 0h2M4 4l1.5 1.5m13 13L20 20M4 20l1.5-1.5m13-13L20 4',
+ up:'M12 21V3m-7 7 7-7 7 7',down:'M12 3v18m-7-7 7 7 7-7',right:'M9 5l7 7-7 7',
+ disk:'M3 13h18v7H3zM3 13l3-9h12l3 9M7 16.5h.1m3 0h.1',
+
  route:'M7 5h10a4 4 0 1 1 0 8H7a3 3 0 1 0 0 6h10 M7 5a2 2 0 1 1-4 0 2 2 0 1 1 4 0M21 19a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
  users:'M16 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M17 4a3.5 3.5 0 0 1 0 7m1 4q4 1 4 6',
  feed:'M5 5a14 14 0 0 1 14 14M5 11a8 8 0 0 1 8 8M7 18a1 1 0 1 1-2 0 1 1 0 0 1 2 0',
@@ -1179,7 +1714,7 @@ function customers(){
 }
 $('newUser').onclick=()=>editor()
 $('recheck').onclick=()=>refresh().catch(e=>tell(e.message))
-$('toUsers').onclick=()=>tab(false,true)
+$('toUsers').onclick=()=>visit('customers')
 $('userSearch').oninput=customers
 $('lineSearch').oninput=$('lineFilter').onchange=lines
 const snapshots=new Map()
@@ -1342,10 +1877,9 @@ function lines(){
  else if(!list.length)empty(rows,'未找到线路','请更换搜索词或状态筛选条件。')
  if(activeLine===undefined&&list.length)activeLine=innerWidth>650?list[0].name:null
  for(const line of list){
- const name=line.name,stopped=[line.tunnel,line.proxy].every(x=>['inactive','failed'].includes(x))
+ const name=line.name,stopped=stoppedLine(line)
  const endpoint=address(line.public,line.listen_port)
- const detail=record(rows,name,line.label||name,failed(line)?'服务异常':line.ready?'接口就绪':'未就绪',
- failed(line)?'bad':line.ready?'ok':'',(line.label?name+' · ':'')+endpoint,
+ const detail=record(rows,name,line.label||name,...lineStatus(line),(line.label?name+' · ':'')+endpoint,
  [['落地节点',line.pool.length+' 个'],['业务分流',(Object.keys(line.policy).length+(line.custom||'').split('\n').filter(x=>x.trim()&&!x.trim().startsWith('#')).length)+' 条']],
  stopped?['启动',()=>lineAction(line,'start','启动'),'start']:['停止',()=>lineAction(line,'stop','停止')],
  activeLine===name,()=>{activeLine=activeLine===name?null:name;linePage='概览';lines();if(activeLine)reveal(rows.querySelector('.detail').parentElement)})
@@ -1353,9 +1887,9 @@ function lines(){
  }
 }
 const historyRows=new Map()
-const theme=()=>{const night=document.documentElement.classList.contains('night');$('theme').textContent=night?'浅色':'深色';$('theme').setAttribute('aria-pressed',night)}
+const theme=()=>{const night=document.documentElement.classList.contains('night');$('theme').replaceChildren();icon($('theme'),night?'sun':'moon');$('theme').title=night?'切换浅色':'切换深色';$('theme').setAttribute('aria-label',$('theme').title);$('theme').setAttribute('aria-pressed',night)}
 document.documentElement.classList.toggle('night',(localStorage.getItem('appearance')|| (matchMedia('(prefers-color-scheme:dark)').matches?'night':'day'))==='night')
-$('theme').onclick=()=>{document.documentElement.classList.toggle('night');localStorage.setItem('appearance',document.documentElement.classList.contains('night')?'night':'day');theme();if(state)drawCharts()}
+$('theme').onclick=()=>{document.documentElement.classList.toggle('night');localStorage.setItem('appearance',document.documentElement.classList.contains('night')?'night':'day');theme();if(state){drawCharts();paintTraffic(selected())}}
 theme()
 function sampleLine(line,now,previous){
  const rows=historyRows.get(line.name)||[]
@@ -1380,7 +1914,7 @@ function plot(id,rows,a,b,format){
  const ctx=canvas.getContext('2d'),style=getComputedStyle(document.documentElement)
  ctx.scale(r,r)
  const max=Math.max(1,...rows.flatMap(x=>[x[a],x[b]]).filter(Number.isFinite))
- const ink=style.getPropertyValue('--dim'),colors=[style.getPropertyValue('--violet'),'#0caf95']
+ const ink=style.getPropertyValue('--dim'),colors=[style.getPropertyValue('--blue'),'#0caf95']
  ctx.font='11px system-ui';ctx.fillStyle=ink;ctx.strokeStyle=style.getPropertyValue('--line')
  const first=rows[0]?.time,last=rows.at(-1)?.time
  for(let i=0;i<3;i++){
@@ -1436,7 +1970,7 @@ function drawCharts(){
  ...(p.datagrams_out==null?[]:[['UDP 收 / 发报文',p.datagrams_in+' / '+p.datagrams_out]]),['首响应样本',p.samples??'—'],['失败或无响应',p.errors]])
 }
 $('chartLine').onchange=$('chartExit').onchange=$('analytics').ontoggle=()=>{if(state)drawCharts()}
-window.addEventListener('resize',()=>{if(state&&$('analytics').open)drawCharts()})
+window.addEventListener('resize',()=>{if(state){if($('analytics').open)drawCharts();paintTraffic(selected())}})
 $('report').onclick=()=>{
  const line=state.lines.find(l=>l.name===$('chartLine').value)
  if(!line)return
@@ -1461,7 +1995,7 @@ function render(){
  for(const id of ['download','copy'])$(id).disabled=!list.length
  $('stamp').textContent=(state.encrypted?'配置已加密 · ':'')+'更新于 '+new Date().toLocaleTimeString('zh-CN',{hour12:false})
  for(const key of historyRows.keys())if(!list.some(x=>x.name===key)){historyRows.delete(key);snapshots.delete(key)}
- drawCharts();customers();lines()
+ drawCharts();customers();lines();drawDashboard()
 }
 async function refresh(){
  if(refreshing)return;refreshing=true
@@ -1469,12 +2003,30 @@ async function refresh(){
 }
 $('login').onsubmit=async e=>{e.preventDefault();token=$('key').value.trim();$('key').value=''
  $('loginError').textContent='';$('login').querySelector('button').disabled=true
- try{await refresh();$('welcome').hidden=true;$('app').hidden=false;$('logout').hidden=false
+ try{await refresh();$('welcome').hidden=true;$('app').hidden=false;$('logout').hidden=false;visit('dashboard')
  for(const [key,[label]] of Object.entries(state.formats))$('fmt').add(new Option(label,key))
  $('fmt').onchange=()=>{$('hint').textContent=state.formats[$('fmt').value][2];$('guide').hidden=!$('fmt').value.endsWith('rules')};$('fmt').onchange()
  }catch(e){$('loginError').textContent=e.message;token=''}finally{$('login').querySelector('button').disabled=false}}
 $('logout').onclick=async()=>{try{await api('logout')}finally{location.reload()}}
 $('refresh').onclick=()=>refresh().catch(e=>tell(e.message))
+setInterval(async()=>{
+ if(!token||!state||sampleBusy||refreshing||document.hidden||pageId!=='dashboard'||document.querySelector('dialog[open]'))return
+ const line=selected()
+ if(!line||!line.ready)return
+ sampleBusy=true
+ try{
+ const data=await api('traffic',{name:line.name})
+ if(line!==selected())return
+ const at=Date.now(),prev=snapshots.get(line.name)
+ if(prev&&at-prev.at<1000)return
+ line.traffic=data.traffic
+ sampleLine(line,at,prev)
+ const latest=historyRows.get(line.name).at(-1)
+ snapshots.set(line.name,{data:line.traffic,at,rates:latest.rx==null?null:[latest.rx,latest.tx].map(v=>bytes(v)+'/s')})
+ paintTraffic(line)
+ }catch{if(line===selected())$('sampleHint').textContent='采样失败，显示上次数据'}
+ finally{sampleBusy=false}
+},3000)
 setInterval(()=>{if(token&&state&&!document.hidden&&!document.activeElement.matches('select, .record button:focus-visible')&&!document.querySelector('dialog[open]')&&$('exports').hidden)refresh().catch(()=>$('stamp').textContent='状态更新失败')},15000)
 $('download').onclick=async()=>{try{const fmt=$('fmt').value,a=document.createElement('a')
  a.href=URL.createObjectURL(await api('download/'+fmt));a.download=state.formats[fmt][1];a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)}catch(e){tell(e.message)}}

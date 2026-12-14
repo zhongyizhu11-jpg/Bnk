@@ -513,7 +513,15 @@ def dns_config(data,name):
 
 def host_info():
     rows={k:int(v.strip().split()[0]) for k,v in (line.split(':',1) for line in Path('/proc/meminfo').read_text().splitlines())}
-    return dict(load=round(os.getloadavg()[0],2),memory=round(100*(1-rows['MemAvailable']/rows['MemTotal'])))
+    values={}
+    try:
+        values['uptime']=int(float(Path('/proc/uptime').read_text().split()[0]))
+        disk=os.statvfs('/')
+        if disk.f_blocks:
+            values['disk']=round(100*(1-disk.f_bfree/disk.f_blocks))
+    except (OSError,ValueError,IndexError):
+        pass
+    return dict(**values,load=round(os.getloadavg()[0],2),memory=round(100*(1-rows['MemAvailable']/rows['MemTotal'])))
 
 
 class Store:
@@ -814,6 +822,18 @@ class Store:
         name=data['name']
         g.require(re.fullmatch('iwan[0-9]{1,4}',name),'网卡名错误')
         old=next((n for n in nodes if n['name']==name),None)
+        if op=='node-link':
+            g.require(old,'线路不存在')
+            from subscriptions import render
+            payload=render([old],'links').strip()
+            if data.get('qr') is True:
+                png=subprocess.run(['qrencode','-s','6','-o','-'],input=payload.encode(),
+                                   capture_output=True,check=True,timeout=5).stdout
+                return dict(png=base64.b64encode(png).decode())
+            return dict(link=payload)
+        if op=='traffic':
+            g.require(old,'线路不存在')
+            return dict(traffic=counters(name))
         if op in ('line-connections','line-close','line-groups','line-switch'):
             g.require(old and status(name,'proxy')=='active','线路未运行')
             return live_action(self.deployed(name),op,data)

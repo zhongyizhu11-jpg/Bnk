@@ -17,6 +17,17 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
     page.on('pageerror',lambda e:errors.append(str(e)))
     page.set_default_timeout(5000)
     page.goto('http://127.0.0.1:18770')
+    # Exercise first-run navigation before installing any test profiles.
+    page.fill('#key',store.admin)
+    page.click('#login button')
+    page.wait_for_selector('#firstRun')
+    page.screenshot(path=Path(os.environ['SHOTS'])/'iwan-start.png') if 'SHOTS' in os.environ else None
+    page.click('#firstAdd')
+    page.click('#nextStep')
+    assert page.locator('#step1').is_visible()
+    page.click('#close')
+    page.click('#logout')
+    page.wait_for_selector('#welcome')
     act=store.act
     for x in [SAMPLE,ALT,dict(SAMPLE,name='iwan2',listen_port=31082)]:
         act('create',dict(x,public='203.0.113.15',listen='127.0.0.1'))
@@ -43,6 +54,36 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
     page.fill("#otp",panel.g.otp(key,int(time.time()//30)))
     page.fill('#key',store.admin)
     page.click('#login button')
+    page.wait_for_selector('#dashboard')
+    assert page.inner_text('#mainState')=='已停止'
+    assert page.inner_text('#rxValue')=='—'
+    shot('home')
+    resize(390);shot('home-mobile')
+    for w in [320,375,390,650,768,800,801,900,901,1000,1001,1120,1280]:
+        resize(w)
+        assert page.evaluate('document.querySelectorAll(".board .card:not([hidden])").length===5')
+    page.select_option('#activePick','iwan1')
+    page.click('#quickExport')
+    assert page.inner_text('#phoneName')=='测试专线 备用'
+    assert '仅本机' in page.inner_text('#phoneWarning')
+    page.context.grant_permissions(['clipboard-write','clipboard-read'])
+    page.click('#copyNode')
+    page.get_by_text('已复制，请在手机客户端导入。').wait_for()
+    link=page.evaluate('navigator.clipboard.readText()')
+    assert link.startswith('ss://') and link.endswith('#iwan1')
+    page.evaluate('navigator.clipboard.writeText("")')
+    page.click('#showNode')
+    page.wait_for_selector('#nodeCode')
+    assert page.evaluate('document.getElementById("nodeCode").naturalWidth>100')
+    page.click('#phoneClose')
+    page.wait_for_selector('#nodeCode:not([src])',state='attached')
+    page.click('#quickEdit')
+    assert page.inner_text('.detail .chosen')=='设置'
+    page.click('#homeTab')
+    page.select_option('#activePick','iwan0')
+    page.click('#theme');shot('dark-home');page.click('#theme')
+    page.click('#navPool')
+    assert page.inner_text('.detail .chosen')=='落地池'
     page.wait_for_selector('.record')
     shot('desktop')
     page.click('#analytics summary')
@@ -102,7 +143,7 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
     page.click('#trialBox summary')
     page.fill('[data-param=domain]','x.example.org')
     page.click('#trial')
-    page.wait_for_function("document.querySelector('#trialResult').textContent.includes('REJECT')")
+    page.locator('#trialResult').filter(has_text='REJECT').wait_for()
     shot('trial')
     page.click('#cancel')
     page.get_by_text('自定义规则 · 1 条',exact=False).wait_for()
@@ -152,8 +193,16 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
     assert not page.input_value('#config [name=password]')
     shot('preset')
     for field,value in dict(SAMPLE,name='iwan3',public='203.0.113.15',listen='127.0.0.1',listen_port=31083).items():
-        if field!='encrypt':
+        if field in ('name','srlinks','port','server'):
             page.fill('#config [name='+field+']',str(value))
+    page.click('#nextStep')
+    page.fill('#config [name=username]',SAMPLE['username'])
+    page.fill('#config [name=password]',SAMPLE['password'])
+    page.click('#prevStep');page.click('#nextStep')
+    assert page.input_value('#config [name=username]')==SAMPLE['username']
+    page.click('#nextStep')
+    page.fill('#config [name=public]','203.0.113.15')
+    page.fill('#config [name=listen_port]','31083')
     page.click('#config .primary')
     click('管理 iwan3');click('设置');click('订阅名称')
     page.fill('#options [name=label]','新增测试线路')

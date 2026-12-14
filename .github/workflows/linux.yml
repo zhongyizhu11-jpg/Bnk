@@ -111,6 +111,10 @@ jobs:
           login.request('/api/create',dict(name='iwan0',public='192.0.2.3',listen='127.0.0.1',
               listen_port=31080,server='192.0.2.1',port=8000,mtu=1400,srlinks=1,
               username='ci',password=secrets.token_hex(16),encrypt=1))
+          code=login.request('/api/node-link',dict(name='iwan0',qr=True))
+          assert base64.b64decode(code['png']).startswith(b'\x89PNG')
+          assert 'link' not in code
+          assert 'traffic' in login.request('/api/traffic',dict(name='iwan0'))
           for op,host in [('egress','8.8.8.8'),('pool','8.8.4.4')]:
               login.request('/api/'+op,dict(name='iwan0',kind='trojan',secret=secrets.token_hex(16),exit_port=443,sni='example.org',host=host,title='secondary'))
           login.request('/api/balance',dict(name='iwan0',balance=dict(tcp=2,udp=11)))

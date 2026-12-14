@@ -90,9 +90,36 @@ def main():
         def shot(name):
             if 'SHOTS' in os.environ:
                 page.screenshot(path=Path(os.environ['SHOTS'])/('iwan-'+name+'.png'))
+        # Read actual Linux loopback counters for the isolated SS test.
+        # Keep the Panabit interface absent and the vendor service stopped.
+        actual=panel.counters
+        panel.counters=lambda name:actual('lo')
         page.goto('http://127.0.0.1:18770')
         page.fill('#key',store.admin)
         page.click('#login button')
+        page.wait_for_selector('#dashboard')
+        assert page.inner_text('#mainState')=='等待接口'
+        if 'SHOTS' in os.environ:
+            for blocks in [1,5,8,2,1,1,3,5,3,1,1,2]:
+                for _ in range(blocks):
+                    payload=secrets.token_bytes(16384)
+                    original.sendall(payload)
+                    buf=bytearray()
+                    while len(buf)<len(payload):
+                        part=backend.recv(len(payload)-len(buf))
+                        assert part
+                        buf.extend(part)
+                    assert buf==payload
+                page.wait_for_timeout(1020)
+                page.evaluate('refresh()')
+            assert '/s' in page.inner_text('#rxValue')
+            assert '/s' in page.inner_text('#txValue')
+            shot('loopback-mobile')
+            page.set_viewport_size({'width':1280,'height':920})
+            page.wait_for_timeout(150)
+            shot('loopback')
+            page.set_viewport_size({'width':390,'height':844})
+        page.click('#routesTab')
         page.click('#rows .expand')
         page.get_by_text('在线切换',exact=True).click()
         page.get_by_role('combobox',name='YouTube',exact=True).select_option(tag)
