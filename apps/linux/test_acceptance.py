@@ -114,3 +114,19 @@ class Acceptance(unittest.TestCase):
             self.assertEqual(service.call_count,2)
         self.assertEqual(before,self.s.deployed('iwan0'))
         self.assertEqual(self.line()['policy'],{})
+
+    def test_source_binding_and_scope(self):
+        import ops,socket
+        import hashlib
+        previous='https://feed.example.org/original'
+        self.call('source',url='https://feed.example.org/replacement')
+        with self.assertRaisesRegex(ValueError,'来源已变更'):
+            self.call('sync',text='trojan://hidden@8.8.8.8:8443?sni=example.org#first',
+                      source_id=hashlib.sha256(previous.encode()).hexdigest())
+        for addr in ('127.0.0.1','10.2.3.4','169.254.169.254','::1','::ffff:127.0.0.1'):
+            with patch('socket.getaddrinfo',return_value=[(socket.AF_INET,1,6,'',(addr,443))]),self.assertRaises(ValueError):
+                ops.fetch(previous)
+        with self.assertRaises(ValueError):
+            self.s.act('maintenance',dict(action='run'))
+        with self.assertRaises(ValueError):
+            panel.maintenance('restart')

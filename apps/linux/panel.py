@@ -47,6 +47,29 @@ def status(name,kind):
         return 'unknown'
 
 
+def maintenance(action):
+    timer='iwan-maintenance.timer'
+    unit='iwan-maintenance.service'
+    def system(*args):
+        return subprocess.run(['systemctl',*args],text=True,capture_output=True,timeout=12)
+    if action=='run':
+        g.require(system('start','--no-block',unit).returncode==0,'无法提交维护任务')
+    elif action in ('enable','disable'):
+        g.require(system(action,'--now',timer).returncode==0,'无法修改定时任务')
+    else:
+        g.require(action=='status','无此维护操作')
+    state=system('show','-p','ActiveState','-p','Result','-p','ExecMainStartTimestampMonotonic',unit)
+    fields=dict(r.split('=',1) for r in state.stdout.splitlines() if '=' in r)
+    result='unknown'
+    if fields.get('ActiveState') in ('active','activating'):
+        result='working'
+    elif fields.get('ActiveState')=='failed':
+        result='failed'
+    elif fields.get('ExecMainStartTimestampMonotonic','0')!='0' and fields.get('Result')=='success':
+        result='success'
+    return dict(timer=system('is-active',timer).stdout.strip()=='active',result=result)
+
+
 def counters(name):
     try:
         return [int((Path('/sys/class/net')/name/'statistics'/k).read_text()) for k in ('rx_bytes','tx_bytes')]
@@ -733,6 +756,15 @@ class Store:
         if (self.root/'.pending').exists():
             self.restore()
         nodes=inventory(self.root)
+        if op=='maintenance':
+            g.require(self.root==g.ROOT,'仅安装版可管理维护任务')
+            return maintenance(data['action'])
+        if op in ('sync','user-sync') and 'source_id' in data:
+            path=self.root/'sources.json'
+            key=data['name'] if op=='sync' else 'rules:'+data['uid']
+            item=json.loads(g.read(path)).get(key) if path.exists() else None
+            url=item.get('url') if isinstance(item,dict) else item
+            g.require(url and hashlib.sha256(url.encode()).hexdigest()==data['source_id'],'来源已变更，放弃旧下载')
         if op.startswith('user-'):
             return self.user_action(op,data,nodes)
         if op=='state':

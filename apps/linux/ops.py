@@ -1,6 +1,9 @@
 #!/usr/bin/python3 -I
 """Root-only maintenance. Backups exclude live sockets and usage counters."""
 import getpass
+import hashlib
+import ipaddress
+import socket
 import http.client
 import json
 import os
@@ -108,7 +111,24 @@ def validate(url):
 
 def fetch(url):
     u=validate(url)
+    addresses=socket.getaddrinfo(u.hostname,443,type=socket.SOCK_STREAM)
+    for item in addresses:
+        ip=ipaddress.ip_address(item[4][0])
+        g.require(ip.is_global and not ip.is_multicast and not ip.is_reserved and
+                  not getattr(ip,'ipv4_mapped',None),'订阅域名须解析至公网')
     c=http.client.HTTPSConnection(u.hostname,timeout=15)
+    # Connect only to the validated address. HTTPSConnection retains the original SNI and Host.
+    def connect(addr,timeout,source_address):
+        for family,kind,proto,_,peer in addresses[:4]:
+            sock=socket.socket(family,kind,proto)
+            try:
+                sock.settimeout(timeout)
+                sock.connect(peer)
+                return sock
+            except OSError:
+                sock.close()
+        raise OSError('无法连接订阅服务器')
+    c._create_connection=connect
     try:
         c.request('GET',(u.path or '/')+('?'+u.query if u.query else ''))
         res=c.getresponse()
@@ -131,9 +151,9 @@ def sync():
             if name.startswith('rules:'):
                 text=fetch(url['url'])
                 g.require(text.strip(),'拒绝空规则文件')
-                result=login.request('/api/user-sync',dict(uid=name[6:],epoch=url['epoch'],text=text))
+                result=login.request('/api/user-sync',dict(uid=name[6:],epoch=url['epoch'],text=text,source_id=hashlib.sha256(url['url'].encode()).hexdigest()))
             else:
-                result=login.request('/api/sync',dict(name=name,text=fetch(url)))
+                result=login.request('/api/sync',dict(name=name,text=fetch(url),source_id=hashlib.sha256(url.encode()).hexdigest()))
             print(name,'新增或更新',result['added'])
         except Exception:
             print(name,'更新失败，请检查来源、节点格式、服务状态与容量')
@@ -145,14 +165,7 @@ def source():
     name=input('接口编号（如 iwan0）：').strip()
     g.require(name in [n['name'] for n in login.state()],'接口不存在')
     url=getpass.getpass('可信 HTTPS 订阅（更新可能重启代理，留空取消此来源）：')
-    path=g.ROOT/'sources.json'
-    sources=json.loads(read_private(path)) if path.exists() else {}
-    if url:
-        validate(url)
-        sources[name]=url
-    else:
-        sources.pop(name,None)
-    write(path,json.dumps(sources))
+    login.request('/api/source',dict(name=name,url=url))
 
 
 def rules():

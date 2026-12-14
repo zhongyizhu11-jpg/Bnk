@@ -30,7 +30,7 @@ install_engine(){
 mode=${1:-install}
 if [[ $mode == --upgrade ]]; then
   app=/usr/local/lib/iwan-gateway
-  [[ $EUID == 0 && -f "$app/login.py" && -f /etc/iwan-gateway/admin.key ]] || fail "需要已安装的 Beta 网关和 root 权限"
+  [[ $EUID == 0 && -f "$app/login.py" && -f /etc/iwan-gateway/admin.key ]] || fail "需要已安装的网关和 root 权限"
   systemctl is-active --quiet iwan-panel || fail "请先确认原面板已启动"
   if ! /usr/bin/python3 -I -c 'import yaml,cryptography' 2>/dev/null || ! command -v qrencode >/dev/null || ! command -v ping >/dev/null; then
     umask 022
@@ -43,13 +43,28 @@ if [[ $mode == --upgrade ]]; then
   mkdir "$backup"
   files=(iwan-engine panel.py subscriptions.py panel.html relay.py landing.py policytools.py ops.py gateway.py login.py)
   for f in "${files[@]}"; do if [[ -f "$app/$f" ]]; then cp -p "$app/$f" "$backup/"; fi; done
-  cp -p /etc/systemd/system/iwan-proxy@.service "$backup/"
+  units=(iwan-proxy@.service iwan-maintenance.service iwan-maintenance.timer iwan-alerts.service iwan-alerts.timer iwan-user@.service iwan-panel.service)
+  for f in "${units[@]}"; do
+    [[ ! -L /etc/systemd/system/$f ]] || fail "请先核对本机自定义单元 $f"
+    if [[ -f /etc/systemd/system/$f ]]; then cp -p "/etc/systemd/system/$f" "$backup/"; fi
+  done
+  restore_files(){
+    local dir=$1 item
+    shift
+    for item in "$@"; do
+      if [[ -f "$backup/$item" ]]; then
+        cp -p "$backup/$item" "$dir/$item.rollback"
+        mv -f "$dir/$item.rollback" "$dir/$item"
+      else
+        rm -f "$dir/$item"
+      fi
+    done
+  }
   rollback(){
     echo "升级失败，恢复原面板文件" >&2
     systemctl stop iwan-panel || true
-    for f in "${files[@]}"; do if [[ -f "$backup/$f" ]]; then cp -p "$backup/$f" "$app/"; fi; done
-    cp -p "$backup/iwan-proxy@.service" /etc/systemd/system/
-    if [[ ! -e "$backup/iwan-engine" ]]; then unlink "$app/iwan-engine" || true; fi
+    restore_files "$app" "${files[@]}"
+    restore_files /etc/systemd/system "${units[@]}"
     systemctl daemon-reload
     systemctl start iwan-panel
   }

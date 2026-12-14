@@ -409,7 +409,12 @@ dialog form,#distribution{padding:0 18px calc(19px + env(safe-area-inset-bottom)
 </fieldset><small>先匹配 Hosts，再匹配域名后缀。两个解析器均绑定该线路，不会自动调用系统 DNS。</small></fieldset>
 <fieldset id="hopsFields"><h3>选择各落地的前置出口</h3><div id="pathRows"></div><p id="pathError" class="notice" hidden></p></fieldset>
 <fieldset id="sourceFields"><label>落地订阅地址<input type="password" name="feedURL" autocomplete="new-password" placeholder="https://…"></label>
-<small id="sourceNote"></small><label class="flex"><input type="checkbox" id="sourceRemove">解除订阅，保留当前节点</label></fieldset>
+<small id="sourceNote"></small><label class="flex"><input type="checkbox" id="sourceRemove">解除订阅，保留当前节点</label>
+<hr><h3>网关维护</h3>
+<small>对所有已保存的订阅和远程规则生效，先备份再同步。更新可能重启相关代理。请先保存新地址。</small>
+<p id="jobState" role="status"></p>
+<div class="flex"><button type="button" id="jobRun">立即同步</button><button type="button" id="jobTimer"></button>
+<button type="button" id="jobStatus">刷新状态</button></div></fieldset>
 <fieldset id="followFields"><label>落地池来源<select name="origin" required></select></label></fieldset>
 <fieldset id="pinFields"><label>独立 SS 端口（留空关闭）<input name="pin_port" type="number" min="1024" max="65535"></label></fieldset>
 <fieldset id="poolFields"><label>附加落地名称<input name="title" maxlength="32" required></label></fieldset>
@@ -456,6 +461,23 @@ function showError(id,message){
  el.scrollIntoView({block:'center'})
 }
 function tell(t){$('toast').textContent=t;$('toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,4200)}
+async function manageJob(action){
+ if(action!=='status'&&!confirm(action==='disable'?'关闭全局定时备份和同步？':action==='enable'?'启用全局定时备份和同步？部分代理可能重启。':'现在备份并同步所有已保存的来源？部分代理可能重启。'))return
+ const run=$('jobRun'),timer=$('jobTimer'),status=$('jobStatus')
+ run.disabled=timer.disabled=status.disabled=true
+ timer.textContent='定时维护'
+ try{
+ const job=await api('maintenance',{action})
+ $('jobState').textContent='每六小时维护'+(job.timer?'已开启':'已关闭')+' · '+(action==='run'?'任务已提交，请稍后刷新':({unknown:'暂无本次开机记录',working:'执行中',success:'上次执行成功',failed:'上次执行失败，请检查维护日志'})[job.result])
+ timer.textContent=job.timer?'关闭定时':'开启定时'
+ timer.onclick=()=>manageJob(job.timer?'disable':'enable')
+ run.disabled=job.result==='working'
+ timer.disabled=false
+ }catch(e){$('jobState').textContent='维护服务不可用，请在已安装的网关上操作。'}
+ finally{status.disabled=false}
+}
+$('jobRun').onclick=()=>manageJob('run')
+$('jobStatus').onclick=()=>manageJob('status')
 async function api(op,data={}){
  const download=op.startsWith('download/')
  const r=await fetch(download?'/'+op:'/api/'+op,{method:download?'GET':'POST',headers:{Authorization:'Bearer '+token,'X-OTP':$('otp').value,'Content-Type':'application/json'},body:download?undefined:JSON.stringify(data)})
@@ -735,7 +757,8 @@ function options(line,op,item){
  if(op==='balance')balanceFields(line)
  if(op==='hops')pathEditor(line)
  if(op==='source'){
- $('sourceNote').textContent=(line.source?'已绑定，填写地址将覆盖旧地址。':'当前未绑定。')+'仅支持可信 HTTPS 443 来源。首次设置后在 VPS 运行 sudo iwan-ops sync 立即同步，sudo iwan-ops timer 开启约每六小时更新。更新可能重启代理。'
+ $('sourceNote').textContent=(line.source?'已绑定，填写地址将覆盖旧地址。':'当前未绑定。')+'仅支持可信 HTTPS 443 来源。'
+ manageJob('status')
  $('sourceRemove').disabled=!line.source
  }
  toggle($('advancedDNS'),op!=='dns')
@@ -1436,7 +1459,7 @@ function render(){
  }
  $('total').textContent=list.length;$('ready').textContent=list.filter(x=>x.ready).length;$('active').textContent=list.filter(x=>x.proxy==='active').length
  for(const id of ['download','copy'])$(id).disabled=!list.length
- $('stamp').textContent='更新于 '+new Date().toLocaleTimeString('zh-CN',{hour12:false})
+ $('stamp').textContent=(state.encrypted?'配置已加密 · ':'')+'更新于 '+new Date().toLocaleTimeString('zh-CN',{hour12:false})
  for(const key of historyRows.keys())if(!list.some(x=>x.name===key)){historyRows.delete(key);snapshots.delete(key)}
  drawCharts();customers();lines()
 }

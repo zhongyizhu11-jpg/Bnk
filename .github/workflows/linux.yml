@@ -79,6 +79,16 @@ jobs:
           import sys,time,secrets,base64
           sys.path.insert(0,"/usr/local/lib/iwan-gateway")
           import login
+          def job(action):
+              return login.request('/api/maintenance',dict(action=action))
+          assert job('enable')['timer']
+          assert not job('disable')['timer']
+          job('run')
+          for _ in range(20):
+              if job('status')['result']=='success':
+                  break
+              time.sleep(.5)
+          assert job('status')['result']=='success'
           # Only a local relay is started. Never dial the vendor in CI.
           login.request('/api/create',dict(name='iwan0',public='192.0.2.3',listen='127.0.0.1',
               listen_port=31080,server='192.0.2.1',port=8000,mtu=1400,srlinks=1,

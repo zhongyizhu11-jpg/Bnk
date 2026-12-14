@@ -224,7 +224,38 @@ class Loopback(unittest.TestCase):
                     self.assertEqual(c.recv(1),b'')
                     relay.close_sessions(u,'all')
 
+    def test_split_hosts(self):
+        import policytools,struct
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        with socket.socket() as sock:
+            sock.bind((LOCAL,0))
+            port=sock.getsockname()[1]
+        data=dict(type='https',server='1.1.1.1',port=443,sni='dns.example.org',hosts='cdn.example.org 9.9.9.9',
+                  secondary=dict(type='tls',server='8.8.8.8',port=853,sni='dns.google',suffix='example.org'))
+        dns=policytools.split_dns(data,'lo',panel.dns_config)
+        # Any miss would have to use a loopback-only resolver which is deliberately absent.
+        for server in dns['servers']:
+            if server['type']!='hosts':
+                server.update(server=LOCAL,server_port=port)
+        self.start_core(dict(log=dict(disabled=True),dns=dns,outbounds=[dict(type='direct')],
+            inbounds=[dict(type='direct',listen=LOCAL,listen_port=port)],
+            route=dict(rules=[dict(port=port,action='hijack-dns')])),port)
+        with socket.socket(type=socket.SOCK_DGRAM) as client:
+            client.settimeout(2)
+            req=struct.pack('!6H',42,256,1,0,0,0)+b'\x03cdn\x07example\x03org\0'+struct.pack('!HH',1,1)
+            client.sendto(req,(LOCAL,port))
+            result=client.recv(512)
+            self.assertEqual(result[6:8],b'\x00\x01')
+            self.assertEqual(result[-4:],socket.inet_aton('9.9.9.9'))
+
     def test_distinct_landing_addresses(self):
+        self.two_exits(False)
+
+    def test_nested_detour_and_middle_failure(self):
+        self.two_exits(True)
+
+    def two_exits(self,nested):
         self.tmp=tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         tcp=socket.socket()
@@ -248,8 +279,13 @@ class Loopback(unittest.TestCase):
             key=secrets.token_urlsafe(32)
             dest=port()
             inbound=dict(type='shadowsocks',listen=LOCAL,listen_port=dest,method=node['cipher'],password=key)
-            self.start_core(dict(log={'disabled':True},inbounds=[inbound],
+            filters=[]
+            if nested and tag=='exit-b':
+                filters=[dict(source_ip_cidr='127.0.0.2/32',invert=True,action='reject')]
+            proc=self.start_core(dict(log={'disabled':True},inbounds=[inbound],route=dict(rules=filters),
                                  outbounds=[dict(type='direct',inet4_bind_address=source)]),dest)
+            if tag=='exit':
+                middle=proc
             cfg['outbounds'].append(dict(tag=tag,type='shadowsocks',server=LOCAL,server_port=dest,
                                          method=node['cipher'],password=key,detour='via-iwan'))
         cfg['route']['final']='exit'
@@ -258,7 +294,7 @@ class Loopback(unittest.TestCase):
         if use_controller:
             cfg['experimental']=dict(clash_api=dict(external_controller='127.0.0.1:'+str(port()),
                                                     secret=secrets.token_urlsafe(32)))
-            panel.compile_live(cfg)
+        panel.compile_live(cfg,hops={'exit-b':'exit'} if nested else {})
         self.start_core(cfg,entry)
         client=port()
         local=dict(type='direct',listen=LOCAL,listen_port=client,override_address=LOCAL,override_port=target)
@@ -289,6 +325,19 @@ class Loopback(unittest.TestCase):
             udp.sendto(msg,peer)
             self.assertEqual(u.recv(64),b'probe')
 
+        if nested:
+            gateway.terminate(middle)
+            tcp.settimeout(.45)
+            udp.settimeout(.45)
+            with socket.create_connection((LOCAL,client),timeout=4) as c:
+                c.sendall(b'GET / HTTP/1.1\r\nHost: www.youtube.com\r\n\r\n')
+                with self.assertRaises(socket.timeout):
+                    tcp.accept()
+            with socket.socket(type=socket.SOCK_DGRAM) as u:
+                u.sendto(b'new flow',(LOCAL,client))
+                with self.assertRaises(socket.timeout):
+                    udp.recvfrom(64)
+            return
         if use_controller:
             def choose(group,target):
                 result=panel.live_action(cfg,'line-switch',dict(group=group,target=target))
