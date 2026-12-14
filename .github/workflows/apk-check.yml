@@ -46,5 +46,17 @@ jobs:
           adb shell wm density 360
           for setting in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global "$setting" 0; done
           adb install gateway.apk
+          compiler=$(find "$ANDROID_HOME/ndk" -name x86_64-linux-android30-clang | sort -V | tail -1)
+          "$compiler" -Wall -Werror tests/android/probe.c -o probe
+          adb push probe /data/local/tmp/bnk-probe
+          adb shell chmod 700 /data/local/tmp/bnk-probe
+          curl -fsSL --retry 3 https://github.com/SagerNet/sing-box/releases/download/v1.12.12/sing-box-1.12.12-linux-amd64.tar.gz -o sb.tar.gz
+          echo '7c103cb2f9a7dc54cb82962043596718ed27989a478d6405f0939a9b775f889f  sb.tar.gz' | sha256sum -c
+          tar xzf sb.tar.gz --strip-components=1 sing-box-1.12.12-linux-amd64/sing-box
+          python3 -B tests/android/loopback.py > /tmp/host.log 2>&1 &
+          host=$!
+          trap 'kill "$host" || true; tail -30 /tmp/host.log; adb emu kill || true' EXIT
           python3 -B tests/android/import.py
+          grep 'Host received TCP' /tmp/host.log
+          grep 'Host received UDP' /tmp/host.log
           adb install -r gateway.apk

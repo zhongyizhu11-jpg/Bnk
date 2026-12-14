@@ -1,4 +1,4 @@
-"""Use a throwaway emulator and documentation-only address. No VPN authorization or public proxy."""
+"""Use a throwaway emulator and documentation-only address. VPN to an isolated host echo service."""
 import base64
 import re
 import subprocess
@@ -31,10 +31,26 @@ find('fab')
 find('create_manually')
 find('remoteURL')
 auth=base64.urlsafe_b64encode(b'aes-256-gcm:'+b't'*43).decode().rstrip('=')
-adb('input','text','ss://'+auth+'@192.0.2.11:8388')
+adb('input','text','ss://'+auth+'@10.0.2.2:8388')
 if 'mInputShown=true' in adb('dumpsys','input_method'):
     adb('input','keyevent','BACK')
 find('createProfile')
 find('iWAN 网关',False)
 find('navigation_configuration',False)
 print('Created a local gateway profile in signed dual-ABI app.')
+find('navigation_dashboard')
+find('fab')
+# Only grant the Android test VPN in this disposable emulator.
+if 'com.android.vpndialogs' not in adb('dumpsys','activity','activities'):
+    time.sleep(2)
+assert 'com.android.vpndialogs' in adb('dumpsys','activity','activities')
+find('button1')
+time.sleep(5)
+try:
+    print(adb('/data/local/tmp/bnk-probe'))
+except subprocess.SubprocessError:
+    print(adb('ip','addr')[-1400:])
+    print(adb('logcat','-b','crash','-d')[-1400:])
+    adb('uiautomator','dump','/sdcard/window.xml')
+    print([n.get('text','')[:120] for n in ET.fromstring(adb('cat','/sdcard/window.xml')).iter('node') if n.get('text')][-20:])
+    raise
