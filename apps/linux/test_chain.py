@@ -325,14 +325,24 @@ class Loopback(unittest.TestCase):
         gateway.save(path,json.dumps(config))
         proc=subprocess.Popen([os.environ['SING_BOX'],'run','-c',path])
         self.addCleanup(gateway.terminate,proc)
-        for _ in range(100):
-            self.assertIsNone(proc.poll())
-            try:
-                with socket.create_connection((LOCAL,port),timeout=.1):
-                    return proc
-            except OSError:
-                time.sleep(.03)
-        self.fail('sing-box did not listen')
+        # The API starts independently of the proxy listener.
+        controller=config.get('experimental',{}).get('clash_api',{}).get('external_controller')
+        ports=[port]
+        if controller:
+            host,number=controller.rsplit(':',1)
+            self.assertEqual(host, LOCAL)
+            ports.append(int(number))
+        for expected in ports:
+            for _ in range(100):
+                self.assertIsNone(proc.poll())
+                try:
+                    with socket.create_connection((LOCAL,expected),timeout=.1):
+                        break
+                except OSError:
+                    time.sleep(.03)
+            else:
+                self.fail(f'sing-box did not listen on {expected}')
+        return proc
 
     def test_tcp_udp_and_no_bypass(self):
         self.exercise(False)
