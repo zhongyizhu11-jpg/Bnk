@@ -134,6 +134,7 @@ def read_usage(path):
 
 
 def backup(include_usage=False):
+    enabled=enabled_units()
     with g.config_lock(g.ROOT):
         DEST.mkdir(parents=True,mode=0o700,exist_ok=True)
         if not KEY.exists():
@@ -146,7 +147,7 @@ def backup(include_usage=False):
                 stats=read_usage(usage_path(uid,epoch))
                 if stats is not None:
                     usage[uid]=stats
-        manifest=dict(version=2,time=int(time.time()),rules=rules,enabled=enabled_units(),
+        manifest=dict(version=2,time=int(time.time()),rules=rules,enabled=enabled,
             cores={p.name:digest(p) if p.is_file() else None for p in cores},include_usage=include_usage)
         payload=dict(manifest=manifest,files=files,usage=usage)
         encrypted=Fernet(read_private(KEY).encode()).encrypt(json.dumps(payload).encode())
@@ -154,6 +155,8 @@ def backup(include_usage=False):
         g.durable_replace(file,encrypted.decode())
         for p in sorted(DEST.glob('backup-*.enc'))[:-14]:
             p.unlink()
+    if enabled is None:
+        print('无法读取开机自启项，请另行记录')
     print('加密备份',file,'含计量' if include_usage else '不含计量')
     return file
 
@@ -250,6 +253,7 @@ def restore(file,include_usage=False):
         except BaseException:
             os.rename(previous,g.ROOT)
             raise
+        g.sync_dir(g.ROOT.parent)
         print('原目录保留在',previous,'请核对密钥、用户额度和自启项再启动服务。')
 
 
@@ -373,7 +377,10 @@ def sync():
         return
     failed=False
     for name,url in json.loads(read_private(file)).items():
-        g.require(re.fullmatch(r'iwan[0-9]{1,4}|rules:[a-z][a-z0-9_]{0,23}|set:[a-z0-9][a-z0-9_-]{0,62}',name),'标识错误')
+        if not re.fullmatch(r'iwan[0-9]{1,4}|rules:[a-z][a-z0-9_]{0,23}|set:[a-z0-9][a-z0-9_-]{0,62}',name):
+            print('跳过标识格式错误的来源')
+            failed=True
+            continue
         try:
             if name.startswith('set:'):
                 tag=name[4:]
@@ -415,15 +422,20 @@ def rules():
     info=login.request('/api/user-generation',dict(uid=uid))
     name='rules:'+uid
     path=g.ROOT/'sources.json'
-    sources=json.loads(read_private(path)) if path.exists() else {}
     url=getpass.getpass('可信 HTTPS 规则文件，更新会重启该用户入口。留空解除来源并清除远程规则：')
     if url:
         validate(url)
-        sources[name]=dict(url=url,epoch=info['epoch'])
     else:
         login.request('/api/user-sync',dict(uid=uid,epoch=info['epoch'],text=''))
-        sources.pop(name,None)
-    write(path,json.dumps(sources))
+    # Panel requests may take the same lock. Keep them outside the read-modify-write.
+    with g.config_lock(g.ROOT):
+        g.require(not (g.ROOT/'.pending').exists(),'写入中')
+        sources=json.loads(read_private(path)) if path.exists() else {}
+        if url:
+            sources[name]=dict(url=url,epoch=info['epoch'])
+        else:
+            sources.pop(name,None)
+        write(path,json.dumps(sources))
 
 
 def subscription_site(domain):
@@ -730,7 +742,7 @@ def vault():
 def main():
     os.umask(0o077)
     g.require(os.geteuid()==0,'仅限管理员')
-    action=sys.argv[1] if len(sys.argv)>1 else input('login 登录 / status 状态 / verify 单线回显 / diagnose 单线 MTU / alerts 通知 / source 配订阅 / rules 远程规则 / sync 更新 / backup 备份 / restore 恢复 / otp 二次验证 / timer 开启定时 / off 关闭定时 / https 配置证书 / uninstall 停用卸载\n选择：').strip()
+    action=sys.argv[1] if len(sys.argv)>1 else input('login 登录 / status 状态 / verify 单线回显 / diagnose 单线 MTU / alerts 通知 / source 配订阅 / rules 远程规则 / sync 更新 / backup 备份 / restore 恢复（两者可加 --include-usage 包含计量） / otp 二次验证 / timer 开启定时 / off 关闭定时 / https 配置证书 / uninstall 停用卸载\n选择：').strip()
     if action=='vault':
         vault()
     elif action=='set-feed':
@@ -761,13 +773,17 @@ def main():
         path=g.ROOT/'otp.key'
         if path.exists():
             g.require(input('输入 OFF 关闭动态码：')=='OFF','已取消')
-            path.unlink()
+            with g.config_lock(g.ROOT):
+                path.unlink()
+                g.sync_dir(g.ROOT)
         else:
             key=base64.b32encode(secrets.token_bytes(20)).decode()
             print('请将密钥录入验证器，SHA1，6 位，30 秒。不要截图或分享。')
             print(key)
             g.require(secrets.compare_digest(getpass.getpass('当前动态码：'),g.otp(key,int(time.time()//30))),'动态码错误')
-            g.save(path,g.encode(path,key))
+            with g.config_lock(g.ROOT):
+                g.require(not path.exists(),'密钥已变更')
+                write(path,key)
         subprocess.run(['systemctl','restart','iwan-panel'],check=True)
     elif action=='status':
         for row in login.state():

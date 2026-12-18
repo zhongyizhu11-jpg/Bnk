@@ -8,7 +8,7 @@ import socket
 import tempfile
 import threading
 import unittest
-from unittest.mock import Mock,patch
+from unittest.mock import patch
 from cryptography.fernet import Fernet
 
 import gateway as g
@@ -148,7 +148,7 @@ class OpsReview(unittest.TestCase):
                 ops.fetch(url)
 
     def test_sync_continues_without_logging_urls(self):
-        g.save(g.ROOT/'sources.json',json.dumps(dict(iwan1='private1',iwan2='private2')))
+        g.save(g.ROOT/'sources.json',json.dumps({'private0':'bad','iwan1':'private1','iwan2':'private2'}))
         out=io.StringIO()
         with patch('ops.fetch',side_effect=[ops.DownloadError('下载超时'),'abc']),\
              patch('ops.login.request',return_value=dict(added=1)) as apply,\
@@ -158,3 +158,7 @@ class OpsReview(unittest.TestCase):
         self.assertEqual(apply.call_args.args[1]['name'],'iwan2')
         self.assertIn('下载超时',out.getvalue())
         self.assertNotIn('private',out.getvalue())
+
+
+if __name__=='__main__':
+    unittest.main()
