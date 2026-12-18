@@ -137,7 +137,7 @@ def backup(include_usage=False):
     with g.config_lock(g.ROOT):
         DEST.mkdir(parents=True,mode=0o700,exist_ok=True)
         if not KEY.exists():
-            g.save(KEY,Fernet.generate_key().decode())
+            g.durable_replace(KEY,Fernet.generate_key().decode())
         files=_snapshot_locked()
         rules,users,cores=dependencies(files)
         usage={} if include_usage else None
@@ -183,7 +183,7 @@ def preflight(data,include_usage=False):
     problems=[]
     for key in sorted(rules):
         path=policytools.SETS/(key+'.srs')
-        if path.is_symlink() or not path.is_file() or digest(path)!=key:
+        if policytools.SETS.is_symlink() or path.is_symlink() or not path.is_file() or digest(path)!=key:
             problems.append('缺失或损坏的规则集 '+str(path))
     for path in sorted(cores):
         if not path.is_file() or not os.access(path,os.X_OK):
@@ -198,8 +198,9 @@ def preflight(data,include_usage=False):
         for uid,stats in usage.items():
             path=usage_path(uid,users[uid])
             current=read_usage(path)
-            if current is None or validate_usage(stats)['used']>current['used']:
-                pending[path]=validate_usage(stats)
+            validate_usage(stats)
+            if current is None or stats['used']>current['used']:
+                pending[path]=stats
     if problems:
         raise PreflightError('\n'.join(problems))
     enabled=manifest.get('enabled')
@@ -216,7 +217,6 @@ def restore(file,include_usage=False):
     g.require(not active.strip(),'请先停止网关相关服务和定时器')
     pending=preflight(data,include_usage)
     g.require(input('将恢复配置及历史密钥，确认请输入 RESTORE：')=='RESTORE','已取消')
-    backup(include_usage)
     with tempfile.TemporaryDirectory(dir=g.ROOT.parent) as d:
         staged=Path(d)/'config'
         staged.mkdir(mode=0o700)
@@ -224,16 +224,17 @@ def restore(file,include_usage=False):
             g.save(staged/'.vault','systemd-host-v1')
         for name,value in files.items():
             g.save(staged/name,g.encode(staged/name,value))
-            if re.fullmatch('iwan[0-9]+.json',name):
+            if re.fullmatch(r'iwan[0-9]+\.json',name):
                 with tempfile.TemporaryDirectory(dir='/dev/shm') as td:
                     test=Path(td)/name
                     g.save(test,value)
-                    g.check_config(g.line_engine('/usr/local/bin/sing-box',test),test)
+                    g.check_config(g.line_engine(str(SING_BOX),test),test)
             if name.startswith('user-'):
                 with tempfile.TemporaryDirectory(dir='/dev/shm') as td:
                     test=Path(td)/name
                     g.save(test,json.dumps(json.loads(value)['config']))
-                    g.check_config('/usr/local/bin/sing-box',test)
+                    g.check_config(str(SING_BOX),test)
+        backup(include_usage)
         # Services are stopped. Import only monotonic counters, before activating the new tree.
         for path,stats in pending.items():
             if path.parent.parent==STATE/'private':
@@ -259,33 +260,109 @@ def validate(url):
     return u
 
 
-def fetch(url,limit=65536):
+class DownloadError(ValueError):
+    pass
+
+
+def fetch(url,limit=65536,timeout=30):
+    # Socket timeouts alone do not bound getaddrinfo, TLS or trickled HTTP headers.
+    deadline=time.monotonic()+timeout
+    result=queue.Queue(maxsize=1)
+    live=[]
+
+    def remaining():
+        left=deadline-time.monotonic()
+        if left<=0:
+            raise DownloadError('下载超时')
+        return left
+
+    def worker():
+        try:
+            result.put(_download(url,limit,remaining,live))
+        except DownloadError as exc:
+            result.put(exc)
+        except TimeoutError:
+            result.put(DownloadError('下载超时'))
+        except socket.gaierror:
+            result.put(DownloadError('域名解析失败'))
+        except ssl.SSLError:
+            result.put(DownloadError('TLS 校验或握手失败'))
+        except (OSError,http.client.HTTPException):
+            result.put(DownloadError('网络或 HTTP 协议错误'))
+        except (ValueError,TypeError,AttributeError):
+            result.put(DownloadError('来源地址或内容格式错误'))
+        except Exception:
+            result.put(DownloadError('下载异常'))
+
+    threading.Thread(target=worker,daemon=True).start()
+    try:
+        value=result.get(timeout=remaining())
+        remaining()
+    except (queue.Empty,DownloadError):
+        for sock in live[:]:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        raise DownloadError('下载超时') from None
+    if isinstance(value,DownloadError):
+        raise value
+    return value
+
+
+def _download(url,limit,remaining,live):
     u=validate(url)
     addresses=socket.getaddrinfo(u.hostname,443,type=socket.SOCK_STREAM)
+    remaining()
     for item in addresses:
         ip=ipaddress.ip_address(item[4][0])
-        g.require(ip.is_global and not ip.is_multicast and not ip.is_reserved and
-                  not getattr(ip,'ipv4_mapped',None),'订阅域名须解析至公网')
-    c=http.client.HTTPSConnection(u.hostname,timeout=15)
-    # Connect only to the validated address. HTTPSConnection retains the original SNI and Host.
+        if not ip.is_global or ip.is_multicast or ip.is_reserved or getattr(ip,'ipv4_mapped',None):
+            raise DownloadError('订阅域名须解析至公网')
+    c=http.client.HTTPSConnection(u.hostname,timeout=min(15,remaining()))
+    # Connect only to a validated address. Preserve the original SNI and Host.
     def connect(addr,timeout,source_address):
+        last=OSError()
         for family,kind,proto,_,peer in addresses[:4]:
+            budget=min(timeout,remaining())
             sock=socket.socket(family,kind,proto)
+            live[:]=[sock]
             try:
-                sock.settimeout(timeout)
+                sock.settimeout(budget)
                 sock.connect(peer)
                 return sock
-            except OSError:
+            except OSError as exc:
+                last=exc
                 sock.close()
-        raise OSError('无法连接订阅服务器')
+        raise last
     c._create_connection=connect
     try:
         c.request('GET',(u.path or '/')+('?'+u.query if u.query else ''))
+        if c.sock is not None:
+            live[:]=[c.sock]
+            c.sock.settimeout(min(15,remaining()))
         res=c.getresponse()
-        g.require(res.status==200,'下载失败')
-        data=res.read(limit+1)
-        g.require(0<len(data)<=limit,'订阅大小错误')
-        return data.decode('utf-8-sig')
+        try:
+            if res.status!=200:
+                raise DownloadError('HTTP 状态错误')
+            if res.length is not None and res.length>limit:
+                raise DownloadError('下载大小超限')
+            data=bytearray()
+            while True:
+                remaining()
+                chunk=res.read1(min(16384,limit+1-len(data)))
+                if not chunk:
+                    break
+                data.extend(chunk)
+                if len(data)>limit:
+                    raise DownloadError('下载大小超限')
+            if res.length:
+                raise DownloadError('下载内容不完整')
+            text=data.decode('utf-8-sig')
+            if not text.strip():
+                raise DownloadError('下载内容为空')
+            return text
+        finally:
+            res.close()
     finally:
         c.close()
 
@@ -299,7 +376,6 @@ def sync():
         g.require(re.fullmatch(r'iwan[0-9]{1,4}|rules:[a-z][a-z0-9_]{0,23}|set:[a-z0-9][a-z0-9_-]{0,62}',name),'标识错误')
         try:
             if name.startswith('set:'):
-                import policytools
                 tag=name[4:]
                 text=fetch(url,8*1024**2)
                 with tempfile.TemporaryDirectory() as temp:
@@ -315,8 +391,14 @@ def sync():
             else:
                 result=login.request('/api/sync',dict(name=name,text=fetch(url),source_id=hashlib.sha256(url.encode()).hexdigest()))
             print(name,'新增或更新',result['added'])
+        except DownloadError as exc:
+            print(name,'更新失败',str(exc))
+            failed=True
+        except (ValueError,KeyError,TypeError):
+            print(name,'更新失败，格式错误或面板拒绝更新')
+            failed=True
         except Exception:
-            print(name,'更新失败，请检查来源、节点格式、服务状态与容量')
+            print(name,'更新失败，请检查服务状态与容量')
             failed=True
     g.require(not failed,'部分失败')
 
@@ -658,7 +740,6 @@ def main():
             validate(url)
         login.request('/api/set-feed',dict(tag=tag,url=url))
     elif action=='ruleset':
-        import policytools
         tag,path=sys.argv[2:]
         print(policytools.install_set(tag,Path(path),'/usr/local/bin/sing-box'))
     elif action=='login':
