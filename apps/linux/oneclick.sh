@@ -68,12 +68,19 @@ if [[ $mode == --upgrade ]]; then
     systemctl daemon-reload
     systemctl start iwan-panel
   }
-  trap 'rollback; rm -rf "$tmp"' EXIT
+  on_upgrade_failure(){
+    trap - EXIT
+    rollback
+    /usr/bin/python3 -IB -c 'import sys; sys.path.insert(0,"/usr/local/lib/iwan-gateway"); import login; login.state()' || fail "回滚后面板未恢复，请检查服务，备份仍在 $tmp"
+    rm -rf "$tmp"
+    exit 1
+  }
+  trap on_upgrade_failure EXIT
   systemctl stop iwan-panel
   install_engine
   bash install-panel.sh
   systemctl start iwan-panel
-  /usr/bin/python3 -IB -c 'import sys; sys.path.insert(0,"/usr/local/lib/iwan-gateway"); import login; login.state()'
+  /usr/bin/python3 -IB -c 'import sys; sys.path.insert(0,"/usr/local/lib/iwan-gateway"); import adminops; adminops.upgrade_check()'
   trap 'rm -rf "$tmp"' EXIT
   echo "面板升级完成。原线路未重启，请刷新管理页面。如从 Beta 3 或更早版本升级，请在维护窗口重启旧用户入口以停用旧版自动测速，并更新客户端订阅。"
   exit 0

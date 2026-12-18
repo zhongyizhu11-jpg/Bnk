@@ -164,3 +164,30 @@ def interfaces():
                 for r in json.loads(output) if {'UP','POINTOPOINT'}<=set(r['flags'])}
     except (OSError, subprocess.SubprocessError, KeyError, ValueError, TypeError):
         return None
+
+
+def upgrade_check():
+    import gateway as g
+    import login
+    import panel
+    import relay
+    import tempfile
+    lines=login.state()
+    store=panel.Store(g.ROOT,'/usr/local/bin/sing-box')
+    with tempfile.TemporaryDirectory(dir='/dev/shm') as d:
+        for row in lines:
+            name=row['name']
+            cfg=store.deployed(name)
+            path=Path(d)/(name+'.json')
+            g.save(path,json.dumps(cfg))
+            g.check_config(g.line_engine(store.binary,path),path)
+            if row['proxy']=='active' and row['ready']:
+                port=panel.control_port(cfg)
+                probe=(lambda:relay.control(dict(config=cfg,control=port),'GET','/version')) if port else None
+                wait_core(name,'proxy',cfg,panel.status,probe)
+        for uid,user in store.users().items():
+            path=Path(d)/('user-'+uid+'.json')
+            g.save(path,json.dumps(user['config']))
+            g.check_config(store.binary,path)
+            if panel.status(uid,'user')=='active':
+                wait_core(uid,'user',user['config'],panel.status,lambda:relay.control(user,'GET','/version'))

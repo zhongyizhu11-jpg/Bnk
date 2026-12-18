@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Local-only admin API and a separate read-only subscription HTTP listener."""
 import argparse
-import adminops
 import base64
 import hashlib
 import hmac
@@ -21,6 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
+import adminops
 import gateway as g
 import relay,landing,policytools
 from subscriptions import FORMATS,inventory,export,BUSINESS

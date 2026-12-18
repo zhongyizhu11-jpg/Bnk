@@ -195,7 +195,7 @@ def line_engine(default,path):
 
 def check_config(binary,path):
     result=subprocess.run([binary,'check','-c',path],capture_output=True,timeout=20)
-    require(result.returncode==0, 'sing-box 配置校验失败，请检查版本及接口')
+    require(result.returncode==0, f'sing-box 配置校验失败，退出码 {result.returncode}')
 
 
 def extract(archive, dst, arch):
@@ -239,7 +239,7 @@ def serve(name, binary):
     try:
         while not stopped:
             if child and child.poll() is not None:
-                raise RuntimeError('代理核心已退出')
+                raise RuntimeError(f'代理核心已退出，退出码 {child.returncode}')
             if ready(name):
                 if child is None:
                     child=subprocess.Popen([binary,'run','-c',config],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
