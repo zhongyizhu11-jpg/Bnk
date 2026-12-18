@@ -24,6 +24,7 @@ def failure(exc):
         return 'io', '服务或文件不可用，请检查安装及权限'
     if isinstance(exc, ValueError):
         for marker, code, message in (
+            ('版本冲突','conflict','配置已变更，请刷新后再提交'),
             ('端口', 'port', '请核对端口是否占用、重复或保留'),
             ('配置校验失败','config','核心拒绝配置，请核对协议参数与版本'),
             ('请先停止','running','请先停止相关服务'),
@@ -154,3 +155,12 @@ def wait_core(name, kind, cfg, status, control=None, timeout=10):
             consecutive=0
         time.sleep(.25)
     raise ValueError('核心未就绪')
+
+
+def interfaces():
+    try:
+        output=subprocess.check_output(['ip','-j','-4','addr','show'],timeout=4,stderr=subprocess.DEVNULL)
+        return {r['ifname']:[a['local'] for a in r['addr_info'] if a['family']=='inet' and a['scope']=='global']
+                for r in json.loads(output) if {'UP','POINTOPOINT'}<=set(r['flags'])}
+    except (OSError, subprocess.SubprocessError, KeyError, ValueError, TypeError):
+        return None

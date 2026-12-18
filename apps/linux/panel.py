@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Local-only admin API and a separate read-only subscription HTTP listener."""
 import argparse
+import adminops
 import base64
 import hashlib
 import hmac
@@ -25,6 +26,21 @@ import relay,landing,policytools
 from subscriptions import FORMATS,inventory,export,BUSINESS
 
 LOCK=threading.RLock()
+WRITER=threading.RLock()
+JOBS=adminops.Jobs()
+READS={'state','traffic','line-groups','line-connections','user-connections','user-generation','link','node-link','user-link','preset-read'}
+SLOW=set('start stop autostart split user-start user-stop user-delete rebind edit create pool import share balance dns monitor hops egress pin follow dedicated user-save account rekey user-rotate rotate delete'.split())
+
+
+def execute_action(store,op,data):
+    if op in READS:
+        return store.act(op,data)
+    with WRITER:
+        expected=data.pop('_revision',None)
+        if expected is not None and expected!=store.revision:
+            raise ValueError('配置版本冲突')
+        return store.act(op,data)
+
 
 
 def atomic(path,data):
@@ -524,6 +540,7 @@ def host_info():
 class Store:
     def __init__(self,root,binary):
         self.root,self.binary=root,binary
+        self.revision=secrets.token_hex(12)
         self.sessions={}
         self.last_login,self.retry=-1,0
         root.mkdir(mode=0o700,exist_ok=True)
@@ -590,6 +607,7 @@ class Store:
         with LOCK, g.config_lock(self.root):
             g.require(not (self.root/'.pending').exists(),'存在待恢复事务')
             self._commit(changes)
+            self.revision=secrets.token_hex(12)
 
     def _commit(self,changes):
         backup={f:g.read((self.root/f)) if (self.root/f).exists() else None for f in changes}
@@ -641,13 +659,38 @@ class Store:
     def export(self,fmt):
         return export(self.root,fmt)
 
-    def describe(self,node):
+    def restart_checked(self,name,kind):
+        g.require(service(name,kind,'restart').returncode==0,'服务重启失败')
+        if kind=='proxy':
+            cfg=self.deployed(name)
+            port=control_port(cfg)
+        else:
+            user=self.users()[name]
+            cfg,port=user['config'],user['control']
+        probe=(lambda:relay.control(dict(config=cfg,control=port),'GET','/version')) if port else None
+        adminops.wait_core(name,kind,cfg,status,probe)
+
+    def recover_services(self,changes,names,kind):
+        try:
+            self.commit(changes)
+        except Exception as exc:
+            raise adminops.RecoveryError('配置恢复失败') from exc
+        failed=[]
+        for name in names:
+            try:
+                self.restart_checked(name,kind)
+            except Exception:
+                failed.append(name)
+        if failed:
+            raise adminops.RecoveryError('服务恢复失败')
+
+    def describe(self,node,profiles=None,rows=None,interfaces=None):
         name=node['name']
         fields=dict(s.split('=',1) for s in g.read((self.root/(name+'.conf'))).splitlines() if '=' in s)
         data={k:fields[k] for k in ('port','server','mtu','encrypt','srlinks')}
         cfg=self.config(name)
         data['control_port']=control_port(cfg)
-        data.update(self.profiles().get(name,{}))
+        data.update((self.profiles() if profiles is None else profiles).get(name,{}))
         data.pop('managed',None)
         data['presets']=list(data.get('presets',{}))
         data['source']=policytools.source_status(self.root,name)
@@ -666,16 +709,24 @@ class Store:
                               port=dns.get('server_port',443),path=dns.get('path','/dns-query'),
                               cache=not cfg['dns'].get('disable_cache',False))
         data['resolver'].update(policytools.describe_dns(cfg['dns']))
-        ips=g.tunnel_ips(name)
+        ips=g.tunnel_ips(name) if interfaces is None else interfaces.get(name,[])
+        def unit(kind):
+            if rows is None:
+                return status(name,kind)
+            return rows.get('iwan-'+kind+'@'+name+'.service',{}).get('ActiveState','unknown')
+        data['boot']=adminops.boot_state(rows or {},name)
+        data['verification']=adminops.verification(name,cfg)
+        data['diagnostics']={k:{field:v for field,v in (rows or {}).get('iwan-'+k+'@'+name+'.service',{}).items()
+                                if field in ('NRestarts','ExecMainStatus')} for k in ('tunnel','proxy')}
         data.update(policy=policy(cfg),name=name,public=node['server'],listen_port=node['port'],listen=cfg['inbounds'][0]['listen'],
-                    ips=ips,ready=bool(ips),tunnel=status(name,'tunnel'),proxy=status(name,'proxy'),
+                    ips=ips,ready=bool(ips),tunnel=unit('tunnel'),proxy=unit('proxy'),
                     egress=policytools.label(landings(cfg).get('exit',{'type':'direct'})),traffic=counters(name))
         return data
 
     def users(self):
         return {u['uid']:u for u in (json.loads(g.read(p)) for p in self.root.glob('user-*.json'))}
 
-    def user_state(self,user):
+    def user_state(self,user,rows=None):
         stats=relay.metrics(user)
         return dict({k:user[k] for k in ('uid','control','paths','game','rules','quota','expires')},
                     allow=user.get('allow',''),mode='standby' if user.get('mode')=='standby' else 'manual',
@@ -683,7 +734,7 @@ class Store:
                     remote_count=sum(1 for x in user.get('remote','').splitlines() if x.strip() and not x.lstrip().startswith('#')),
                     selectable=any(r.get('outbound')=='AUTO' for r in user['config']['route']['rules'])
                                or user['config']['route']['final']=='AUTO',
-                    totals=relay.totals(stats),stats=stats,valid=relay.valid(user,stats),service=status(user['uid'],'user'))
+                    totals=relay.totals(stats),stats=stats,valid=relay.valid(user,stats),service=status(user['uid'],'user') if rows is None else rows.get('iwan-user@'+user['uid']+'.service',{}).get('ActiveState','unknown'))
 
     def identifier_link(self,user,fmt):
         return relay.link(user,fmt,g.read(self.root/'feed.key').strip().encode())
@@ -728,14 +779,10 @@ class Store:
             old=g.read((self.root/path)) if reload else None
             self.commit({path:json.dumps(new)})
             if reload:
-                import time
                 try:
-                    g.require(service(uid,'user','restart').returncode==0,'应用失败')
-                    time.sleep(3)
-                    g.require(status(uid,'user')=='active','服务未就绪')
+                    self.restart_checked(uid,'user')
                 except Exception:
-                    self.commit({path:old})
-                    service(uid,'user','restart')
+                    self.recover_services({path:old},[uid],'user')
                     raise
             return dict(added=1) if op=='user-sync' else {}
         g.require(user,'用户不存在')
@@ -787,9 +834,11 @@ class Store:
         return {}
 
     def act(self,op,data):
-        if (self.root/'.pending').exists():
-            self.restore()
-        nodes=inventory(self.root)
+        with LOCK:
+            if (self.root/'.pending').exists():
+                self.restore()
+            nodes=inventory(self.root)
+            revision=self.revision
         if op in ('set-feed','set-apply'):
             tag=data['tag']
             g.require(re.fullmatch('[a-z0-9][a-z0-9_-]{0,62}',tag),'规则集名称错误')
@@ -825,7 +874,20 @@ class Store:
         if op.startswith('user-'):
             return self.user_action(op,data,nodes)
         if op=='state':
-            return dict(encrypted=(self.root/'.vault').exists(),rule_sets=sorted(policytools.catalog()),host=host_info(),algorithms=ALGORITHMS if os.access(g.ENGINE,os.X_OK) else [],users=[self.user_state(u) for u in self.users().values()],lines=[self.describe(n) for n in nodes],formats=FORMATS)
+            users=self.users()
+            profiles=self.profiles()
+            rows=interfaces=None
+            if self.root==g.ROOT:
+                rows=adminops.services([n['name'] for n in nodes],users)
+                interfaces=adminops.interfaces()
+            result=dict(revision=revision,encrypted=(self.root/'.vault').exists(),
+                        rule_sets=sorted(policytools.catalog()),host=host_info(),
+                        algorithms=ALGORITHMS if os.access(g.ENGINE,os.X_OK) else [],
+                        users=[self.user_state(u,rows) for u in users.values()],
+                        lines=[self.describe(n,profiles,rows,interfaces) for n in nodes],formats=FORMATS)
+            with LOCK:
+                g.require(revision==self.revision,'配置版本冲突')
+            return result
         if op=='rotate':
             with LOCK, g.config_lock(self.root):
                 atomic(self.root/'feed.key',secrets.token_urlsafe(32))
@@ -892,6 +954,9 @@ class Store:
                 inherit_names(profiles[child],profiles[name])
             self.commit({'profiles.json':json.dumps(profiles)})
             return {}
+        if op=='autostart':
+            g.require(old,'无此线路')
+            return adminops.set_boot(name,data['enabled'],service)
         if op in ('start','stop'):
             g.require(old,'无此线路')
             order=['tunnel','proxy'] if op=='start' else ['proxy','tunnel']
@@ -1172,14 +1237,9 @@ class Store:
         if restarts:
             try:
                 for target in restarts:
-                    g.require(service(target,'proxy','restart').returncode==0,'代理重启失败')
-                import time
-                time.sleep(2)
-                g.require(all(status(t,'proxy')=='active' for t in restarts),'代理启动失败')
+                    self.restart_checked(target,'proxy')
             except Exception:
-                self.commit(previous)
-                for target in restarts:
-                    service(target,'proxy','restart')
+                self.recover_services(previous,restarts,'proxy')
                 raise
         return dict(added=added) if op in ('import','share','sync') else {}
 
@@ -1248,20 +1308,27 @@ class API(BaseHTTPRequestHandler):
             if not 0<length<=131072 or self.headers.get_content_type()!='application/json':
                 return self.reply(400,{})
             data=json.loads(self.rfile.read(length))
-            with LOCK:
-                result=store.act(self.path[5:],data)
+            op=self.path[5:]
+            g.require(isinstance(data,dict),'参数错误')
+            if op=='job':
+                result=JOBS.request(data['id'])
+            elif op in SLOW and '_job' in data:
+                result=JOBS.request(data.pop('_job'),lambda:execute_action(store,op,data))
+            else:
+                result=execute_action(store,op,data)
             self.reply(200,result)
-        except (KeyError,ValueError,TypeError,AttributeError,IndexError,OverflowError,RecursionError,ImportError):
-            self.reply(400,{'error':'操作未完成，请检查必填参数、端口、线路是否已停止及配置校验结果。'})
-        except (OSError,subprocess.SubprocessError):
-            self.reply(503,{'error':'服务或文件不可用，请检查安装及权限。'})
+        except (KeyError,ValueError,TypeError,AttributeError,IndexError,OverflowError,RecursionError,ImportError,OSError,subprocess.SubprocessError) as exc:
+            code,message=adminops.failure(exc)
+            self.reply(503 if code in ('io','timeout') else 400,
+                       dict(error=message,code=code,operation=secrets.token_hex(8)))
 
     def feed_request(self,post):
         match=re.fullmatch('/sub/u/([a-z][a-z0-9_]{0,23})/([a-z0-9]+)/[0-9a-f]{64}',self.path)
         if match and not post and match[2] in FORMATS:
             store=self.server.store
             with LOCK:
-                u=store.users().get(match[1])
+                file=store.root/('user-'+match[1]+'.json')
+                u=json.loads(g.read(file)) if file.exists() else None
                 if (not u or not secrets.compare_digest(self.path,store.identifier_link(u,match[2]))
                     or not relay.valid(u,relay.metrics(u)) or status(match[1],'user')!='active'):
                     return self.reply(404,{})
