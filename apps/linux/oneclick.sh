@@ -41,7 +41,7 @@ if [[ $mode == --upgrade ]]; then
   stage_engine
   backup="$tmp/backup"
   mkdir "$backup"
-  files=(iwan-engine panel.py subscriptions.py panel.html relay.py landing.py policytools.py ops.py gateway.py login.py)
+  files=(iwan-engine adminops.py panel.py subscriptions.py panel.html relay.py landing.py policytools.py ops.py gateway.py login.py)
   for f in "${files[@]}"; do if [[ -f "$app/$f" ]]; then cp -p "$app/$f" "$backup/"; fi; done
   units=(iwan-proxy@.service iwan-maintenance.service iwan-maintenance.timer iwan-alerts.service iwan-alerts.timer iwan-user@.service iwan-panel.service)
   for f in "${units[@]}"; do
