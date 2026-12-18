@@ -28,10 +28,7 @@ LOCK=threading.RLock()
 
 
 def atomic(path,data):
-    with tempfile.TemporaryDirectory(dir=path.parent) as d:
-        tmp=Path(d)/'value'
-        g.save(tmp,g.encode(path,data))
-        os.replace(tmp,path)
+    g.durable_replace(path,g.encode(path,data))
 
 
 def service(name,kind,op):
@@ -570,28 +567,45 @@ class Store:
         return '/sub/'+fmt+'/'+hmac.new(key,fmt.encode(),hashlib.sha256).hexdigest()
 
     def restore(self):
+        with LOCK, g.config_lock(self.root):
+            self._restore()
+
+    def _restore(self):
         pending=self.root/'.pending'
-        for name,old in json.loads(g.read(pending)).items():
+        journal=json.loads(g.read(pending))
+        if 'version' in journal:
+            g.require(journal['version']==1,'不支持的事务版本')
+            journal=journal['previous']
+        for name,old in journal.items():
             g.require(re.fullmatch(r'(iwan[0-9]{1,4}\.(json|conf)|nodes\.json|sources\.json|profiles\.json|user-[a-z][a-z0-9_]{0,23}\.json|Stash\.yaml)',name),'恢复记录错误')
             if old is None:
                 (self.root/name).unlink(missing_ok=True)
             else:
                 atomic(self.root/name,old)
+        g.sync_dir(self.root)
         pending.unlink()
+        g.sync_dir(self.root)
 
     def commit(self,changes):
+        with LOCK, g.config_lock(self.root):
+            g.require(not (self.root/'.pending').exists(),'存在待恢复事务')
+            self._commit(changes)
+
+    def _commit(self,changes):
         backup={f:g.read((self.root/f)) if (self.root/f).exists() else None for f in changes}
-        atomic(self.root/'.pending',json.dumps(backup))
+        atomic(self.root/'.pending',json.dumps(dict(version=1,previous=backup)))
         try:
             for name,data in changes.items():
                 if data is None:
                     (self.root/name).unlink(missing_ok=True)
                 else:
                     atomic(self.root/name,data)
-            (self.root/'.pending').unlink()
+            g.sync_dir(self.root)
         except Exception:
-            self.restore()
+            self._restore()
             raise
+        (self.root/'.pending').unlink()
+        g.sync_dir(self.root)
 
     def profiles(self):
         path=self.root/'profiles.json'
@@ -813,7 +827,8 @@ class Store:
         if op=='state':
             return dict(encrypted=(self.root/'.vault').exists(),rule_sets=sorted(policytools.catalog()),host=host_info(),algorithms=ALGORITHMS if os.access(g.ENGINE,os.X_OK) else [],users=[self.user_state(u) for u in self.users().values()],lines=[self.describe(n) for n in nodes],formats=FORMATS)
         if op=='rotate':
-            atomic(self.root/'feed.key',secrets.token_urlsafe(32))
+            with LOCK, g.config_lock(self.root):
+                atomic(self.root/'feed.key',secrets.token_urlsafe(32))
             return {}
         if op=='link':
             fmt=data['format']
