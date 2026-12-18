@@ -34,7 +34,11 @@ SLOW=set('start stop autostart split user-start user-stop user-delete rebind edi
 
 def execute_action(store,op,data):
     if op in READS:
-        return store.act(op,data)
+        before=store.revision
+        result=store.act(op,data)
+        with LOCK:
+            g.require(before==store.revision,'配置版本冲突')
+        return result
     with WRITER:
         expected=data.pop('_revision',None)
         if expected is not None and expected!=store.revision:
@@ -1331,14 +1335,25 @@ class API(BaseHTTPRequestHandler):
         match=re.fullmatch('/sub/u/([a-z][a-z0-9_]{0,23})/([a-z0-9]+)/[0-9a-f]{64}',self.path)
         if match and not post and match[2] in FORMATS:
             store=self.server.store
-            with LOCK:
+            def authorized():
                 file=store.root/('user-'+match[1]+'.json')
-                u=json.loads(g.read(file)) if file.exists() else None
-                if (not u or not secrets.compare_digest(self.path,store.identifier_link(u,match[2]))
-                    or not relay.valid(u,relay.metrics(u)) or status(match[1],'user')!='active'):
-                    return self.reply(404,{})
-                doc=relay.document(u,match[2])
-            return self.reply(200,doc,'text/plain',FORMATS[match[2]][1])
+                if not file.exists():
+                    return None
+                user=json.loads(g.read(file))
+                if (secrets.compare_digest(self.path,store.identifier_link(user,match[2]))
+                        and relay.valid(user,relay.metrics(user))):
+                    return user
+                return None
+            with LOCK:
+                allowed=authorized() is not None
+            if not allowed or status(match[1],'user')!='active':
+                return self.reply(404,{})
+            # Recheck credentials after the unlocked system call, including key rotation.
+            with LOCK:
+                user=authorized()
+            if user is None:
+                return self.reply(404,{})
+            return self.reply(200,relay.document(user,match[2]),'text/plain',FORMATS[match[2]][1])
         m=re.fullmatch('/sub/([a-z0-9]+)/([0-9a-f]{64})',self.path)
         if post or not m or m[1] not in FORMATS:
             return self.reply(404,{})

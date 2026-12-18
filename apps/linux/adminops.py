@@ -172,21 +172,24 @@ def upgrade_check():
     import relay
     import tempfile
     lines=login.state()
-    store=panel.Store(g.ROOT,'/usr/local/bin/sing-box')
+    binary='/usr/local/bin/sing-box'
     with tempfile.TemporaryDirectory(dir='/dev/shm') as d:
         for row in lines:
             name=row['name']
-            cfg=store.deployed(name)
+            g.require(re.fullmatch('iwan[0-9]{1,4}',name),'线路无效')
+            cfg=json.loads(g.read(g.ROOT/(name+'.json')))
             path=Path(d)/(name+'.json')
             g.save(path,json.dumps(cfg))
-            g.check_config(g.line_engine(store.binary,path),path)
+            g.check_config(g.line_engine(binary,path),path)
             if row['proxy']=='active' and row['ready']:
                 port=panel.control_port(cfg)
                 probe=(lambda:relay.control(dict(config=cfg,control=port),'GET','/version')) if port else None
                 wait_core(name,'proxy',cfg,panel.status,probe)
-        for uid,user in store.users().items():
+        for file in g.ROOT.glob('user-*.json'):
+            user=json.loads(g.read(file))
+            uid=relay.identity(user['uid'])
             path=Path(d)/('user-'+uid+'.json')
             g.save(path,json.dumps(user['config']))
-            g.check_config(store.binary,path)
+            g.check_config(binary,path)
             if panel.status(uid,'user')=='active':
                 wait_core(uid,'user',user['config'],panel.status,lambda:relay.control(user,'GET','/version'))

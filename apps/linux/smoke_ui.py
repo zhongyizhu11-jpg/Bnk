@@ -251,6 +251,16 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
         subprocess.run([os.environ['MIHOMO'],'-t','-d',os.environ['GEO_DIR'],'-f',path],check=True,timeout=15)
     resize(1280);page.wait_for_selector('#toast',state='hidden');shot('export')
     page.click('#toUsers');shot('users-desktop')
+    # Use a synthetic timer for the deadline, then restore the real network.
+    assert page.evaluate("""async () => {
+      const originalFetch=window.fetch, timer=window.setTimeout
+      window.fetch=(_,opts)=>new Promise((resolve,reject)=>opts.signal.addEventListener('abort',()=>reject(opts.signal.reason)))
+      window.setTimeout=(fn,ms,...args)=>timer(fn,ms===18000?5:ms,...args)
+      try {await refresh();return false}
+      catch(e){return e.name==='TimeoutError' && !refreshing}
+      finally{window.fetch=originalFetch;window.setTimeout=timer}
+    }""")
+    page.evaluate('refresh()')
     page.click('#logout');page.wait_for_selector('#welcome')
     browser.close()
     server.shutdown()
