@@ -1,0 +1,27 @@
+name: Engine source review
+on:
+  push:
+    paths: ['apps/linux/engine/**', 'core/scheduler/**', 'core/go.mod', '.github/workflows/engine-review.yml']
+  pull_request:
+    paths: ['apps/linux/engine/**', 'core/scheduler/**', 'core/go.mod', '.github/workflows/engine-review.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.24.6'
+          cache-dependency-path: apps/linux/engine/go.sum
+      - name: Test scheduler
+        working-directory: core
+        run: go test -race -count=1 ./scheduler
+      - name: Test engine from checkout with release tags
+        working-directory: apps/linux/engine
+        run: go test -mod=readonly -race -count=1 -tags with_clash_api,with_quic,with_wireguard,with_utls ./...
