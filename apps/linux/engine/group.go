@@ -364,6 +364,10 @@ func (f *flow) finish(failed bool) {
 			x.sample.Mbps = .8*x.sample.Mbps + .2*rate
 		} else if failed || (!f.udp && f.sent.Load() > 0) {
 			f.miss()
+		} else if !f.udp && x.observed == 0 && x.attemptedAt == f.start {
+			// A TCP readiness connection closed before sending any payload.
+			// Keep the initial warmup available for the first real request.
+			x.attemptedAt = time.Time{}
 		}
 	})
 }
@@ -407,7 +411,9 @@ func (c *stream) Read(b []byte) (int, error) {
 	return n, e
 }
 func (c *stream) Write(b []byte) (int, error) {
-	c.f.sent.CompareAndSwap(0, time.Since(c.f.start).Nanoseconds()+1)
+	if len(b) > 0 {
+		c.f.sent.CompareAndSwap(0, time.Since(c.f.start).Nanoseconds()+1)
+	}
 	n, e := c.Conn.Write(b)
 	c.f.wrote(n, c.f.udp)
 	return n, e

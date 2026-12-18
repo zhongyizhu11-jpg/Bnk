@@ -110,3 +110,31 @@ func TestWarmupAndResponse(t *testing.T) {
 		t.Fatal("first response should refresh sample once")
 	}
 }
+
+func TestEmptyTCPConnectionPreservesWarmup(t *testing.T) {
+	for _, mode := range []S.Mode{S.LowestLatency, S.LeastResponse, S.EWMA, S.Quality, S.Adaptive} {
+		a, b := &path{}, &path{}
+		l := &lane{mode: mode, paths: []*path{a, b}}
+		now := time.Now()
+		l.recordAttempt(0, now)
+		a.active++
+		ready := &flow{l: l, x: a, start: now, release: func() {}}
+		ready.finish(false)
+		if l.sampleCandidate(now) != b {
+			t.Fatal(mode, "expected second path to warm up")
+		}
+		l.recordAttempt(1, now)
+		b.observed, b.measuredAt = 1, now
+		if l.sampleCandidate(now) != a || a.failures != 0 {
+			t.Fatal(mode, "empty TCP connection consumed first sample")
+		}
+		l.recordAttempt(0, now)
+		a.active++
+		request := &flow{l: l, x: a, start: now, release: func() {}}
+		request.sent.Store(1)
+		request.finish(false)
+		if l.sampleCandidate(now) != nil || a.failures != 1 {
+			t.Fatal(mode, "unanswered request must retain retry limit")
+		}
+	}
+}
