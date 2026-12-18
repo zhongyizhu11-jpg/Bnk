@@ -750,13 +750,36 @@ async function manageJob(action){
 }
 $('jobRun').onclick=()=>manageJob('run')
 $('jobStatus').onclick=()=>manageJob('status')
-async function api(op,data={}){
+const queuedOps=new Set('start stop autostart split user-start user-stop user-delete rebind edit create pool import share balance dns monitor hops egress pin follow dedicated user-save account rekey user-rotate rotate delete'.split(' '))
+async function requestJSON(op,data){
  const download=op.startsWith('download/')
- const r=await fetch(download?'/'+op:'/api/'+op,{method:download?'GET':'POST',headers:{Authorization:'Bearer '+token,'X-OTP':$('otp').value,'Content-Type':'application/json'},body:download?undefined:JSON.stringify(data)})
- if(r.headers.has('X-Session'))token=r.headers.get('X-Session')
- $('otp').value=''
- if(!r.ok)throw Error((await r.json()).error||'请求失败')
- return download?r.blob():r.json()
+ const controller=new AbortController()
+ const timer=setTimeout(()=>controller.abort(),op==='state'||download?18000:10000)
+ try{
+  const r=await fetch(download?'/'+op:'/api/'+op,{method:download?'GET':'POST',signal:controller.signal,headers:{Authorization:'Bearer '+token,'X-OTP':$('otp').value,'Content-Type':'application/json'},body:download?undefined:JSON.stringify(data)})
+  if(r.headers.has('X-Session'))token=r.headers.get('X-Session')
+  $('otp').value=''
+  if(r.status===401&&state){token='';location.reload();throw Error('登录已过期')}
+  if(!r.ok){const v=await r.json();throw Error((v.error||'请求失败')+(v.operation?' · '+v.operation:''))}
+  return await (download?r.blob():r.json())
+ }catch(e){if(e.name==='AbortError')throw new DOMException('连接超时，请检查 SSH 转发','TimeoutError');throw e}
+ finally{clearTimeout(timer)}
+}
+async function api(op,data={}){
+ if(!queuedOps.has(op))return requestJSON(op,data)
+ const id=Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('')
+ const end=Date.now()+90000
+ let job
+ try{job=await requestJSON(op,{...data,_job:id,_revision:state?.revision})}
+ catch(e){if(e.name!=='TimeoutError'&&e.name!=='TypeError')throw e}
+ while(!job||['queued','running'].includes(job.status)){
+  if(Date.now()>end)throw Error('请刷新核对结果，勿重复提交 · '+id)
+  await new Promise(resolve=>setTimeout(resolve,350))
+  try{job=await requestJSON('job',{id})}
+  catch(e){if(!token)throw e;throw Error('无法查询结果，请先核对服务状态 · '+id)}
+ }
+ if(job.status!=='success')throw Error((job.error||'操作结果未知，请刷新核对')+' · '+id)
+ return job.result
 }
 let pageId='dashboard',focusLine='',sampleBusy=false
 const sections={dashboard:['homeTab','仪表盘','home'],routes:['routesTab','线路管理','route'],exports:['exportTab','客户端与订阅','feed'],customers:['userTab','用户与调度','users']}
@@ -1771,6 +1794,17 @@ function lineDetails(detail,line,stopped){
  if(pool.length)node(detail,'p','muted','下方为启动配置。当前出口请查看「在线切换」。')
  }
  if(linePage==='概览'){
+ const boot={enabled:'已开启',disabled:'已关闭',mixed:'两个服务不一致',unknown:'未知'}[line.boot]||'未知'
+ const verify=line.verification
+ node(detail,'p','muted',verify?`上次路径验证 · 端口 ${verify.port} · ${verify.ok?'通过':'失败'} · ${new Date(verify.time*1000).toLocaleString()}${verify.stale?'（已过期）':''}`:'尚未验证业务连通性，可在 VPS 执行 iwan-ops verify')
+ const bootBar=node(detail,'div','flex')
+ node(bootBar,'span','muted','开机启动 · '+boot+'（临时启停不改变此设置）')
+ const toggle=button(bootBar,line.boot==='enabled'?'取消自启':'开启自启',async()=>{
+  toggle.disabled=true
+  try{await api('autostart',{name,enabled:line.boot!=='enabled'});await refresh()}
+  catch(e){tell(e.message)}finally{toggle.disabled=false}
+ })
+ for(const [key,v] of Object.entries(line.diagnostics||{}))if(+v.NRestarts||+v.ExecMainStatus)node(detail,'small','muted',`${key} · 重启 ${v.NRestarts||0} 次 · 退出码 ${v.ExecMainStatus||0}`)
  const rates=snapshots.get(name)?.rates
  dataGrid(detail,[['隧道服务',units[line.tunnel]],['代理进程',units[line.proxy]],['隧道 IPv4',line.ips.join('、')||'—'],
  ['默认出口',line.landing||exits[line.egress]],['加密 DNS',({https:'DoH',tls:'DoT',quic:'DoQ'})[resolver.type]+' · '+resolver.server],['MTU',line.mtu],
