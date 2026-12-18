@@ -1,9 +1,13 @@
 #!/usr/bin/python3 -I
-"""Root-only maintenance. Backups exclude live sockets and usage counters."""
+"""Root-only maintenance. Usage counters are opt-in. Live sockets are never archived."""
 import getpass
 import hashlib
 import ipaddress
 import socket
+import queue
+import threading
+import ssl
+import stat
 import http.client
 import json
 import os
@@ -20,6 +24,7 @@ from cryptography.fernet import Fernet
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import gateway as g
 import login
+import policytools
 
 KEY=Path('/etc/iwan-backup.key')
 DEST=Path('/var/backups/iwan-gateway')
@@ -32,49 +37,186 @@ def read_private(path):
     return g.read(path)
 
 
+SING_BOX=Path('/usr/local/bin/sing-box')
+STATE=Path('/var/lib')
+RUN=Path('/run')
+
+
+class PreflightError(ValueError):
+    pass
+
+
 def write(path,content):
-    with tempfile.TemporaryDirectory(dir=path.parent) as d:
-        tmp=Path(d)/'value'
-        g.save(tmp,g.encode(path,content))
-        os.replace(tmp,path)
+    g.durable_replace(path,g.encode(path,content))
 
 
-def snapshot():
+def _snapshot_locked():
     g.require(not (g.ROOT/'.pending').exists(),'写入中')
     obj={p.name:read_private(p) for p in g.ROOT.iterdir() if re.fullmatch(FILES,p.name)}
     g.require('admin.key' in obj and 'feed.key' in obj,'缺少凭据')
     return obj
 
 
-def backup():
-    DEST.mkdir(parents=True,mode=0o700,exist_ok=True)
-    if not KEY.exists():
-        g.save(KEY,Fernet.generate_key().decode())
-    files=snapshot()
-    g.require(files==snapshot(),'配置变更中')
-    encrypted=Fernet(read_private(KEY).encode()).encrypt(json.dumps(files).encode())
-    file=DEST/('backup-'+str(time.time_ns())+'.enc')
-    write(file,encrypted.decode())
-    for p in sorted(DEST.glob('backup-*.enc'))[:-14]:
-        p.unlink()
-    print('加密备份',file)
+def snapshot():
+    with g.config_lock(g.ROOT):
+        return _snapshot_locked()
+
+
+def dependencies(files):
+    rules={}
+    users={}
+    cores=set()
+    for name,text in files.items():
+        if name.startswith('user-'):
+            user=json.loads(text)
+            uid=name[5:-5]
+            g.require(user['uid']==uid and re.fullmatch('[0-9a-f]{16}',user['epoch']),'计量标识错误')
+            users[uid]=user['epoch']
+            cfg=user['config']
+            cores.add(SING_BOX)
+        elif re.fullmatch(r'iwan[0-9]+\.json',name):
+            cfg=json.loads(text)
+            cores.add(g.ENGINE if any(o.get('type')=='iwan_pool' for o in cfg.get('outbounds',[])) else SING_BOX)
+        else:
+            continue
+        for entry in cfg.get('route',{}).get('rule_set',[]):
+            path=Path(entry['path'])
+            g.require(path.parent==policytools.SETS and re.fullmatch(r'[a-f0-9]{64}\.srs',path.name),'规则集路径错误')
+            rules.setdefault(path.stem,[]).append([name,entry['tag']])
+    return {k:sorted(v) for k,v in rules.items()},users,cores
+
+
+def digest(path):
+    sha=hashlib.sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda:stream.read(1024**2),b''):
+            sha.update(chunk)
+    return sha.hexdigest()
+
+
+def enabled_units():
+    try:
+        text=subprocess.check_output(['systemctl','list-unit-files','--no-legend','--no-pager',
+            'iwan-*.service','iwan-*.timer'],stderr=subprocess.DEVNULL,text=True,timeout=5)
+    except (OSError,subprocess.SubprocessError):
+        return None
+    return sorted(row[0] for row in map(str.split,text.splitlines()) if len(row)>=2 and row[1]=='enabled')
+
+
+def usage_path(uid,epoch):
+    # DynamicUser StateDirectory is normally a link into /var/lib/private.
+    folder=STATE/('iwan-user-'+uid)
+    private=STATE/'private'/folder.name
+    if folder.is_symlink():
+        g.require(not private.parent.is_symlink() and folder.resolve()==private,'计量目录异常')
+        folder=private
+    elif not folder.exists():
+        g.require(not private.parent.is_symlink(),'计量目录异常')
+        folder=private
+    g.require(not folder.is_symlink(),'计量目录异常')
+    return folder/(epoch+'.json')
+
+
+def validate_usage(stats):
+    g.require(isinstance(stats,dict) and type(stats.get('used')) is int and stats['used']>=0,'计量数据异常')
+    return stats
+
+
+def read_usage(path):
+    try:
+        fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd,'rb') as stream:
+        info=os.fstat(fd)
+        g.require(stat.S_ISREG(info.st_mode) and info.st_nlink==1 and info.st_size<=1024**2,'计量文件异常')
+        return validate_usage(json.loads(stream.read(1024**2+1)))
+
+
+def backup(include_usage=False):
+    with g.config_lock(g.ROOT):
+        DEST.mkdir(parents=True,mode=0o700,exist_ok=True)
+        if not KEY.exists():
+            g.save(KEY,Fernet.generate_key().decode())
+        files=_snapshot_locked()
+        rules,users,cores=dependencies(files)
+        usage={} if include_usage else None
+        if include_usage:
+            for uid,epoch in users.items():
+                stats=read_usage(usage_path(uid,epoch))
+                if stats is not None:
+                    usage[uid]=stats
+        manifest=dict(version=2,time=int(time.time()),rules=rules,enabled=enabled_units(),
+            cores={p.name:digest(p) if p.is_file() else None for p in cores},include_usage=include_usage)
+        payload=dict(manifest=manifest,files=files,usage=usage)
+        encrypted=Fernet(read_private(KEY).encode()).encrypt(json.dumps(payload).encode())
+        file=DEST/('backup-'+str(time.time_ns())+'.enc')
+        g.durable_replace(file,encrypted.decode())
+        for p in sorted(DEST.glob('backup-*.enc'))[:-14]:
+            p.unlink()
+    print('加密备份',file,'含计量' if include_usage else '不含计量')
     return file
 
 
-def unpack(file):
-    files=json.loads(Fernet(read_private(KEY).encode()).decrypt(file.read_bytes()))
-    g.require('admin.key' in files and 'feed.key' in files and all(
+def archive(file):
+    data=json.loads(Fernet(read_private(KEY).encode()).decrypt(file.read_bytes()))
+    g.require(isinstance(data,dict),'备份格式错误')
+    if 'manifest' not in data:
+        data=dict(files=data,manifest=dict(version=1),usage=None)
+    else:
+        g.require(data['manifest'].get('version')==2,'备份版本不支持')
+    files=data['files']
+    g.require(isinstance(files,dict) and 'admin.key' in files and 'feed.key' in files and all(
         re.fullmatch(FILES,k) and isinstance(v,str) for k,v in files.items()),'备份文件格式错误')
-    return files
+    return data
 
 
-def restore(file):
-    files=unpack(file)
+def unpack(file):
+    return archive(file)['files']
+
+
+def preflight(data,include_usage=False):
+    manifest=data['manifest']
+    rules,users,cores=dependencies(data['files'])
+    if manifest['version']==2:
+        g.require(manifest['rules']==rules,'规则依赖清单不一致')
+    problems=[]
+    for key in sorted(rules):
+        path=policytools.SETS/(key+'.srs')
+        if path.is_symlink() or not path.is_file() or digest(path)!=key:
+            problems.append('缺失或损坏的规则集 '+str(path))
+    for path in sorted(cores):
+        if not path.is_file() or not os.access(path,os.X_OK):
+            problems.append('缺少可执行核心 '+str(path))
+        elif manifest.get('cores',{}).get(path.name) not in (None,digest(path)):
+            print('核心摘要已变化，将重新校验配置',path.name)
+    pending={}
+    if include_usage:
+        usage=data['usage']
+        if not isinstance(usage,dict) or not usage.keys()<=users.keys():
+            raise PreflightError('备份没有可恢复的计量数据')
+        for uid,stats in usage.items():
+            path=usage_path(uid,users[uid])
+            current=read_usage(path)
+            if current is None or validate_usage(stats)['used']>current['used']:
+                pending[path]=validate_usage(stats)
+    if problems:
+        raise PreflightError('\n'.join(problems))
+    enabled=manifest.get('enabled')
+    print('备份时自启项（仅供核对）', '未知' if enabled is None else ', '.join(enabled) or '无')
+    print('合并计量，保留较高累计值' if include_usage else '保留本机计量，不导入备份计量')
+    return pending
+
+
+def restore(file,include_usage=False):
+    data=archive(file)
+    files=data['files']
     active=subprocess.check_output(['systemctl','list-units','--state=active,activating,deactivating',
-        '--no-legend','iwan-*.service'],text=True)
-    g.require(not active.strip(),'请先停止网关相关服务')
+        '--no-legend','iwan-*.service','iwan-*.timer'],text=True)
+    g.require(not active.strip(),'请先停止网关相关服务和定时器')
+    pending=preflight(data,include_usage)
     g.require(input('将恢复配置及历史密钥，确认请输入 RESTORE：')=='RESTORE','已取消')
-    backup()
+    backup(include_usage)
     with tempfile.TemporaryDirectory(dir=g.ROOT.parent) as d:
         staged=Path(d)/'config'
         staged.mkdir(mode=0o700)
@@ -92,6 +234,14 @@ def restore(file):
                     test=Path(td)/name
                     g.save(test,json.dumps(json.loads(value)['config']))
                     g.check_config('/usr/local/bin/sing-box',test)
+        # Services are stopped. Import only monotonic counters, before activating the new tree.
+        for path,stats in pending.items():
+            if path.parent.parent==STATE/'private':
+                path.parent.parent.mkdir(mode=0o700,exist_ok=True)
+            path.parent.mkdir(mode=0o700,exist_ok=True)
+            g.durable_replace(path,json.dumps(stats))
+            owner=path.parent.stat()
+            os.chown(path,owner.st_uid,owner.st_gid,follow_symlinks=False)
         previous=g.ROOT.with_name('iwan-before-'+str(time.time_ns()))
         os.rename(g.ROOT,previous)
         try:
@@ -335,10 +485,16 @@ def verify_path():
     g.require(dest.is_global and not dest.is_multicast and not dest.is_reserved and
               not getattr(dest,'ipv4_mapped',None) and '%' not in str(dest),'需要公网 IP')
     port=g.number(input('回显端口（两种协议共用）：'),1024,65535)
-    result=test_path(chosen,str(dest),port,'/usr/local/bin/sing-box')
+    ok=False
+    try:
+        result=test_path(chosen,str(dest),port,'/usr/local/bin/sing-box')
+        ok=bool(result['tcp_echo'] and result['udp_replies']==result['udp_sent']>0)
+    finally:
+        status=dict(time=int(time.time()),ok=ok,port=int(chosen['listen_port']))
+        g.durable_replace(RUN/('iwan-verify-'+name+'.json'),json.dumps(status))
     print(json.dumps(result))
     print('回显仅反映本次所选端口与目标的往返情况。超时也可能由服务或防火墙造成。')
-    g.require(result['tcp_echo'] and result['udp_replies']==result['udp_sent'],'回显不完整')
+    g.require(ok,'回显不完整')
 
 
 def diagnose():
@@ -536,7 +692,8 @@ def main():
         for row in login.state():
             print(row['name'],row['tunnel'],row['proxy'],row['traffic'])
     elif action=='backup':
-        backup()
+        g.require(sys.argv[2:] in ([],['--include-usage']),'参数错误')
+        backup('--include-usage' in sys.argv[2:])
     elif action=='maintain':
         stamp=Path('/run/iwan-maintenance.result')
         write(stamp,'working')
@@ -548,7 +705,9 @@ def main():
             raise
         write(stamp,'success')
     elif action=='restore':
-        restore(Path(sys.argv[2] if len(sys.argv)>2 else input('备份路径：')))
+        args=[arg for arg in sys.argv[2:] if arg!='--include-usage']
+        g.require(len(args)<=1,'参数错误')
+        restore(Path(args[0] if args else input('备份路径：')),'--include-usage' in sys.argv[2:])
     elif action=='rules':
         rules()
     elif action=='source':
@@ -564,5 +723,7 @@ def main():
 if __name__=='__main__':
     try:
         main()
+    except PreflightError as exc:
+        sys.exit(str(exc))
     except Exception:
         sys.exit('操作失败，请检查参数、服务、密钥和文件权限。')
