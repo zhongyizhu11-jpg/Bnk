@@ -1,6 +1,5 @@
 """Bounded administrative jobs, service snapshots and safe operator messages."""
 import concurrent.futures
-import contextlib
 import json
 from pathlib import Path
 import re

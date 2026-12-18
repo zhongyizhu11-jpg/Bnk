@@ -38,6 +38,8 @@ jobs:
           export IWAN_ENGINE="$RUNNER_TEMP/iwan-engine"
           (cd engine && CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false -ldflags '-s -w' -tags with_clash_api,with_quic,with_wireguard,with_utls -o "$IWAN_ENGINE" .)
           test -x "$IWAN_ENGINE" && test -x "$SING_BOX"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qrencode
           python3 -B -m unittest discover -v 2>&1 | tee "$RUNNER_TEMP/tests.log"
           grep -q '^OK$' "$RUNNER_TEMP/tests.log"
           python3 -B smoke_dns.py

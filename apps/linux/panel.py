@@ -29,7 +29,7 @@ LOCK=threading.RLock()
 WRITER=threading.RLock()
 JOBS=adminops.Jobs()
 READS={'state','traffic','line-groups','line-connections','user-connections','user-generation','link','node-link','user-link','preset-read'}
-SLOW=set('start stop autostart split user-start user-stop user-delete rebind edit create pool import share balance dns monitor hops egress pin follow dedicated user-save account rekey user-rotate rotate delete'.split())
+SLOW=set('start stop autostart split user-start user-stop user-delete rebind edit create pool import share balance dns monitor hops egress pin follow dedicated user-save account rekey user-rotate rotate delete preset-save preset-remove labels source'.split())
 
 
 def execute_action(store,op,data):
@@ -39,7 +39,10 @@ def execute_action(store,op,data):
         expected=data.pop('_revision',None)
         if expected is not None and expected!=store.revision:
             raise ValueError('配置版本冲突')
-        return store.act(op,data)
+        result=store.act(op,data)
+        if expected is not None:
+            result['_revision']=store.revision
+        return result
 
 
 
