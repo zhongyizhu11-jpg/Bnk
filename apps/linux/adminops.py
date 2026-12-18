@@ -32,7 +32,7 @@ def failure(exc):
             ('启动','start','服务启动失败，请检查系统服务状态'),
             ('重启','restart','服务重启失败，请检查系统服务状态'),
             ('自启','autostart','开机启动设置失败，请核对两个服务'),
-            ('列表过大','oversize','连接列表过大，请稍后重试')):
+            ('展示数据超过','oversize','连接列表过大，请稍后重试')):
             if marker in str(exc):
                 return code, message
     return 'invalid', '操作未完成，请检查参数、服务状态及配置'

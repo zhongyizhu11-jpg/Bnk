@@ -684,7 +684,7 @@ class Store:
         if failed:
             raise adminops.RecoveryError('服务恢复失败')
 
-    def describe(self,node,profiles=None,rows=None,interfaces=None):
+    def describe(self,node,profiles=None,rows=None,interfaces=None,sources=None):
         name=node['name']
         fields=dict(s.split('=',1) for s in g.read((self.root/(name+'.conf'))).splitlines() if '=' in s)
         data={k:fields[k] for k in ('port','server','mtu','encrypt','srlinks')}
@@ -693,7 +693,7 @@ class Store:
         data.update((self.profiles() if profiles is None else profiles).get(name,{}))
         data.pop('managed',None)
         data['presets']=list(data.get('presets',{}))
-        data['source']=policytools.source_status(self.root,name)
+        data['source']=policytools.source_status(self.root,name) if sources is None else name in sources
         data['sets']=[x['tag'] for x in cfg['route'].get('rule_set',[])]
         if data.get('balance'):
             data['balance']=balance_options(cfg,data['balance'])
@@ -876,6 +876,8 @@ class Store:
         if op=='state':
             users=self.users()
             profiles=self.profiles()
+            source_file=self.root/'sources.json'
+            sources=json.loads(g.read(source_file)) if source_file.exists() else {}
             rows=interfaces=None
             if self.root==g.ROOT:
                 rows=adminops.services([n['name'] for n in nodes],users)
@@ -884,7 +886,7 @@ class Store:
                         rule_sets=sorted(policytools.catalog()),host=host_info(),
                         algorithms=ALGORITHMS if os.access(g.ENGINE,os.X_OK) else [],
                         users=[self.user_state(u,rows) for u in users.values()],
-                        lines=[self.describe(n,profiles,rows,interfaces) for n in nodes],formats=FORMATS)
+                        lines=[self.describe(n,profiles,rows,interfaces,sources) for n in nodes],formats=FORMATS)
             with LOCK:
                 g.require(revision==self.revision,'配置版本冲突')
             return result

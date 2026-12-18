@@ -778,7 +778,7 @@ async function api(op,data={}){
   try{job=await requestJSON('job',{id})}
   catch(e){if(!token)throw e;throw Error('无法查询结果，请先核对服务状态 · '+id)}
  }
- if(job.status!=='success')throw Error((job.error||'操作结果未知，请刷新核对')+' · '+id)
+ if(job.status!=='success'){if(job.code==='conflict')await refresh();throw Error((job.error||'操作结果未知，请刷新核对')+' · '+id)}
  return job.result
 }
 let pageId='dashboard',focusLine='',sampleBusy=false
