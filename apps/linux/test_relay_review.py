@@ -17,6 +17,9 @@ class RelayReview(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.path=Path(folder.name)/'metrics.json'
         self.path.write_text(json.dumps(dict(used=100)))
+        metrics_path=patch.object(relay,'metrics_path',return_value=self.path)
+        metrics_path.start()
+        self.addCleanup(metrics_path.stop)
 
     def test_large_list_and_cumulative_meter(self):
         item=json.dumps({'metadata':{'host':'界'*180},'uploadTotal':999},ensure_ascii=False).encode()
@@ -71,8 +74,7 @@ class RelayReview(unittest.TestCase):
         def sleep(seconds):
             if stop_after is not None and len(calls)==stop_after:
                 signal.raise_signal(signal.SIGTERM)
-        with patch.object(relay,'metrics_path',return_value=self.path), \
-             patch.object(relay,'manual_config',return_value={}), \
+        with patch.object(relay,'manual_config',return_value={}), \
              patch.object(relay.g,'save'),patch.object(relay.g,'terminate') as terminate, \
              patch.object(relay.subprocess,'Popen') as process, \
              patch.object(relay.time,'sleep',side_effect=sleep), \
