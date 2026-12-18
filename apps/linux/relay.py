@@ -1,4 +1,5 @@
 """One isolated front listener per user. No direct Internet outbound."""
+import codecs
 import hashlib
 import hmac
 import http.client
@@ -197,7 +198,90 @@ def document(user,fmt):
     return sub.render([node],fmt,{}, {node['name']:user['config']})
 
 
-def control(user,method,path):
+DISPLAY_LIMIT=8*1024*1024
+SAMPLE_ERRORS=(OSError,http.client.HTTPException,ValueError,KeyError,TypeError,RecursionError)
+
+
+class SnapshotReader:
+    """Stream the top-level object and discard each connection after counting it."""
+    def __init__(self,response):
+        self.response=response
+        self.decoder=codecs.getincrementaldecoder('utf-8')()
+        self.json=json.JSONDecoder()
+        self.text=''
+        self.pos=0
+        self.eof=False
+        self.deadline=time.monotonic()+12
+
+    def more(self):
+        g.require(time.monotonic()<self.deadline,'累计统计读取超时')
+        chunk=self.response.read(65536)
+        self.eof=not chunk
+        if self.eof and getattr(self.response,'length',None):
+            raise ValueError('累计统计响应不完整')
+        self.text=self.text[self.pos:]+self.decoder.decode(chunk,final=self.eof)
+        self.pos=0
+
+    def peek(self):
+        while True:
+            self.pos=re.compile(r'[ \t\r\n]*').match(self.text,self.pos).end()
+            if self.pos<len(self.text) or self.eof:
+                return self.text[self.pos:self.pos+1]
+            self.more()
+
+    def take(self,char):
+        g.require(self.peek()==char,'累计统计格式错误')
+        self.pos+=1
+
+    def value(self):
+        self.peek()
+        while True:
+            try:
+                value,end=self.json.raw_decode(self.text,self.pos)
+            except json.JSONDecodeError:
+                if self.eof:
+                    raise
+            else:
+                # A number can span a read boundary.
+                if end<len(self.text) or self.eof:
+                    self.pos=end
+                    return value
+            g.require(len(self.text)-self.pos<16*1024*1024,'单条统计记录过大')
+            self.more()
+
+    def snapshot(self):
+        # sing-box 1.12 /traffic reports interval deltas, not process totals.
+        self.take('{')
+        totals={}
+        count=0
+        while True:
+            key=self.value()
+            g.require(isinstance(key,str),'累计统计字段错误')
+            self.take(':')
+            if key=='connections' and self.peek()=='[':
+                self.take('[')
+                if self.peek()!=']':
+                    while True:
+                        self.value()
+                        count+=1
+                        if self.peek()==']':
+                            break
+                        self.take(',')
+                self.take(']')
+            else:
+                value=self.value()
+                if key in ('uploadTotal','downloadTotal'):
+                    g.require(key not in totals and type(value) is int and value>=0,'累计统计值无效')
+                    totals[key]=value
+            if self.peek()=='}':
+                break
+            self.take(',')
+        self.take('}')
+        g.require(not self.peek() and len(totals)==2,'累计统计不完整')
+        return dict(totals,count=count)
+
+
+def control(user,method,path,*,meter=False):
     api=user['config']['experimental']['clash_api']
     conn=http.client.HTTPConnection('127.0.0.1',user['control'],timeout=3)
     try:
@@ -205,7 +289,11 @@ def control(user,method,path):
         response=conn.getresponse()
         g.require(response.status in (200,204),'控制接口不可用')
         if method=='GET':
-            return json.loads(response.read(8388608))
+            if meter:
+                return SnapshotReader(response).snapshot()
+            body=response.read(DISPLAY_LIMIT+1)
+            g.require(len(body)<=DISPLAY_LIMIT,'控制接口展示数据超过 8 MiB 上限')
+            return json.loads(body)
     finally:
         conn.close()
 
@@ -235,11 +323,20 @@ def close_sessions(user,identifier):
 
 
 def sample(user,base):
-    data=control(user,'GET','/connections')
-    proxies=control(user,'GET','/proxies')['proxies']
+    data=control(user,'GET','/connections',meter=True)
     return dict(up=data['uploadTotal'],down=data['downloadTotal'],
-                used=base+data['uploadTotal']+data['downloadTotal'],connections=len(data.get('connections') or []),
-                selected=proxies.get('AUTO',{}).get('now',''),time=int(time.time()))
+                used=base+data['uploadTotal']+data['downloadTotal'],connections=data['count'],
+                time=int(time.time()))
+
+
+def store_sample(path,initial,previous,current):
+    if previous and current['time']>previous['time']:
+        for name in ('up','down'):
+            current[name+'Rate']=round((current[name]-previous[name])/(current['time']-previous['time']))
+    track_usage(previous or initial,current)
+    tmp=path.with_suffix('.tmp')
+    tmp.write_text(json.dumps(current))
+    os.replace(tmp,path)
 
 
 def manual_config(user):
@@ -328,37 +425,70 @@ def supervise(user,binary):
     with tempfile.TemporaryDirectory(dir='/dev/shm' if os.environ.get('IWAN_USER_FILE') else None) as d:
         cfg=Path(d)/'config.json'
         g.save(cfg,json.dumps(manual_config(user)))
-        p=subprocess.Popen([binary,'run','-c',str(cfg)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-        signal.signal(signal.SIGTERM,lambda *_:sys.exit(0))
+        stopping=False
+        def stop(*_):
+            nonlocal stopping
+            stopping=True
+
+        old_handler=signal.signal(signal.SIGTERM,stop)
+        p=None
         try:
+            p=subprocess.Popen([binary,'run','-c',str(cfg)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             previous=None
             standby=Standby(user) if user.get('mode')=='standby' else None
             failures=0
-            while p.poll() is None:
+            while not stopping and p.poll() is None:
                 time.sleep(2)
+                if stopping:
+                    break
                 try:
                     current=sample(user,base)
-                    if standby:
-                        standby.step(current)
-                except (OSError,http.client.HTTPException,ValueError,KeyError):
+                    if previous:
+                        g.require(all(current[k]>=previous[k] for k in ('up','down')),'累计统计回退')
+                except SAMPLE_ERRORS:
                     failures+=1
-                    if failures>=3 or not valid(user,dict(used=base)):
+                    if failures>=3 or not valid(user,previous or initial):
                         raise RuntimeError('统计不可用')
                     continue
                 failures=0
-                if previous and current['time']>previous['time']:
-                    for name in ('up','down'):
-                        current[name+'Rate']=round((current[name]-previous[name])/(current['time']-previous['time']))
-                track_usage(previous or initial,current)
+                current['selected']=''
+                try:
+                    current['selected']=control(user,'GET','/proxies')['proxies']['AUTO']['now']
+                    if standby:
+                        standby.step(current)
+                except SAMPLE_ERRORS:
+                    pass  # Selector availability must not invalidate byte counters.
+                store_sample(path,initial,previous,current)
                 previous=current
-                tmp=path.with_suffix('.tmp')
-                tmp.write_text(json.dumps(current))
-                os.replace(tmp,path)
                 if not valid(user,current):
                     return
-            raise RuntimeError('核心已停止')
+            if not stopping:
+                raise RuntimeError('核心已停止')
+
+            # Drain active sessions before the last snapshot. The API cannot
+            # atomically stop new accepts and return counters, or recover a crash.
+            try:
+                close_sessions(user,'all')
+            except SAMPLE_ERRORS:
+                pass
+            for attempt in range(3):
+                try:
+                    current=sample(user,base)
+                    if previous:
+                        g.require(all(current[k]>=previous[k] for k in ('up','down')),'累计统计回退')
+                    break
+                except SAMPLE_ERRORS:
+                    if attempt==2 or p.poll() is not None:
+                        raise RuntimeError('停止前统计不可用')
+                    time.sleep(0.2)
+            current['selected']=(previous or initial).get('selected','')
+            store_sample(path,initial,previous,current)
         finally:
-            g.terminate(p)
+            try:
+                if p is not None:
+                    g.terminate(p)
+            finally:
+                signal.signal(signal.SIGTERM,old_handler)
 
 
 if __name__=='__main__':
