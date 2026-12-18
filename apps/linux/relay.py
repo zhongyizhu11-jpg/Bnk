@@ -323,6 +323,15 @@ def close_sessions(user,identifier):
 
 
 def sample(user,base):
+    current=meter_sample(user,base)
+    try:
+        current['selected']=control(user,'GET','/proxies')['proxies']['AUTO']['now']
+    except SAMPLE_ERRORS:
+        current['selected']=''
+    return current
+
+
+def meter_sample(user,base):
     data=control(user,'GET','/connections',meter=True)
     return dict(up=data['uploadTotal'],down=data['downloadTotal'],
                 used=base+data['uploadTotal']+data['downloadTotal'],connections=data['count'],
@@ -451,10 +460,8 @@ def supervise(user,binary):
                         raise RuntimeError('统计不可用')
                     continue
                 failures=0
-                current['selected']=''
                 try:
-                    current['selected']=control(user,'GET','/proxies')['proxies']['AUTO']['now']
-                    if standby:
+                    if standby and current['selected']:
                         standby.step(current)
                 except SAMPLE_ERRORS:
                     pass  # Selector availability must not invalidate byte counters.
@@ -473,7 +480,7 @@ def supervise(user,binary):
                 pass
             for attempt in range(3):
                 try:
-                    current=sample(user,base)
+                    current=meter_sample(user,base)
                     if previous:
                         g.require(all(current[k]>=previous[k] for k in ('up','down')),'累计统计回退')
                     break

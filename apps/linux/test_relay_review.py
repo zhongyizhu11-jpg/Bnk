@@ -34,6 +34,19 @@ class RelayReview(unittest.TestCase):
             stats=relay.sample(self.user,100)
             self.assertEqual((stats['connections'],stats['used']),(16000,165))
 
+    def test_version_and_selected_path(self):
+        def reply(body):
+            stream=io.BytesIO(body)
+            stream.status=200
+            return stream
+        with patch.object(relay.http.client,'HTTPConnection') as client:
+            client.return_value.getresponse.side_effect=[
+                reply(b'{"version":"1.12.12"}'),
+                reply(b'{"uploadTotal":2,"downloadTotal":3,"connections":null}'),
+                reply(b'{"proxies":{"AUTO":{"now":"iwan1"}}}')]
+            self.assertEqual(relay.control(self.user,'GET','/version'),{'version':'1.12.12'})
+            self.assertEqual(relay.sample(self.user,0)['selected'],'iwan1')
+
     def test_invalid_snapshots(self):
         for body in (b'{"uploadTotal":5}',b'{"uploadTotal":-1,"downloadTotal":1}',
                      b'{"uploadTotal":true,"downloadTotal":1}',
