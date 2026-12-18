@@ -13,14 +13,9 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 fetch(){ curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 150 "$1" -o "$2"; }
 stage_engine(){
-  local base='https://raw.githubusercontent.com/zhongyizhu11-jpg/Bnk/95d828ebe16baae15a793f437a9f89a366daedde/dist/engine'
-  local hash
-  case "$arch" in
-    amd64) hash=2073c1ccea1ff4cb2f56d801b7d831318ca2e87af8c00a862090f2eb44bd4a94 ;;
-    arm64) hash=0e24cda75b63b6f8c827ccd35aa3ce259e923d5285741e9196b49b4b12a85a27 ;;
-  esac
-  fetch "$base/iwan-engine-$arch" "$tmp/engine"
-  echo "$hash  $tmp/engine" | sha256sum -c -
+  [[ -f engine.sha256 ]] || fail "请用 bash bundle.sh 生成含调度核心的安装包"
+  sha256sum --strict -c engine.sha256
+  install -m 755 "iwan-engine-$arch" "$tmp/engine"
 }
 install_engine(){
   local app=/usr/local/lib/iwan-gateway
