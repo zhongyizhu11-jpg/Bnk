@@ -45,7 +45,6 @@ jobs:
 
           真实派网、手机真机换网、DNS/IPv6 防泄漏、断电和异机恢复仍待现场验收。本次发布范围为 Linux 网关。
           NOTES
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SOURCE" --draft --prerelease --title 'iWAN Linux 网关 v0.4.0 Beta 7 · 调度与可靠性更新' --notes-file "$RUNNER_TEMP/notes.md" release-placeholder 2>/dev/null && exit 1 || true
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SOURCE" --draft --prerelease --title 'iWAN Linux 网关 v0.4.0 Beta 7 · 调度与可靠性更新' --notes-file "$RUNNER_TEMP/notes.md" ./*
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets,isDraft,isPrerelease,targetCommitish | jq -e --arg sha "$SOURCE" '.isDraft and .isPrerelease and .targetCommitish == $sha and ([.assets[].name] | sort) == (["SHA256SUMS","SOURCE_COMMIT","iwan-gateway.zip","iwan-install.sh","iwan-linux-gateway.tar.gz"] | sort)'
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
