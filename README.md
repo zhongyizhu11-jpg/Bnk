@@ -12,6 +12,16 @@ curl -fsSLo bnk-install.sh https://raw.githubusercontent.com/zhongyizhu11-jpg/Bn
 
 如果看到 `Unmet dependencies`，先运行 `sudo apt-get -s --fix-broken --no-remove install` 查看修复计划。确认后去掉 `-s` 执行，修复成功后再重贴安装命令。`--no-remove` 会在需要卸载现有包时退出。`root` 可省略 `sudo`。已有网关时，先备份配置、密钥和规则集并保持面板运行，再将上面命令最后的 `bash bnk-install.sh` 改为 `bash bnk-install.sh --upgrade`。脚本源码见 [`apps/linux/oneclick.sh`](apps/linux/oneclick.sh)。
 
+### 一键开通公网 HTTPS 后台
+
+在 VPS 执行下面这一行，把 `216.235.241.122` 换成实际公网 IPv4。云安全组和主机防火墙需放行 TCP `80` 和 `8443`。TCP `80` 用于证书验证和续期，后台通过 HTTPS `8443` 访问。
+
+```bash
+curl -fsSLo bnk-public.sh https://raw.githubusercontent.com/zhongyizhu11-jpg/Bnk/main/install-public.sh && bash bnk-public.sh 216.235.241.122
+```
+
+已有运行中的 Bnk 时，脚本只配置公网入口。确认 HTTPS 可用和 API 要求鉴权后，终端会打印 Safari 地址及密钥查看方法。管理端口 `18770` 仍只监听 VPS 本机。需要双重验证时，在 VPS 上用 `sudo iwan-ops otp` 启用动态码。
+
 ### 安装后登录面板
 
 1. 在 VPS 上执行 `sudo cat /etc/iwan-gateway/admin.key` 查看面板管理密钥。
