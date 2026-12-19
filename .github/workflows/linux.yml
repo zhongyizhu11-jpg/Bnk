@@ -1,167 +1,57 @@
-name: Linux gateway
+name: Publish iOS signing fix candidate
 on:
-  pull_request:
-    paths: ['apps/linux/**', 'core/**', '.github/workflows/linux.yml']
   workflow_dispatch:
-  push:
-    paths: ['apps/linux/**', '.github/workflows/linux.yml']
+    inputs:
+      ios_run:
+        description: Exact-source iOS Actions run ID
+        required: true
+        type: string
 permissions:
-  contents: read
+  contents: write
+  actions: read
 jobs:
-  gateway:
+  publish:
+    if: github.repository == 'zhongyizhu11-jpg/Bnk' && github.ref == 'refs/heads/release/ios-signing-fix-1'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: apps/linux
+    timeout-minutes: 35
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE: da94d3858b3b34c7e27b4ef457cee11d72f9035d
+      IOS_RUN: ${{ inputs.ios_run }}
+      TAG: ios-v1.14.12-signing-fix.1
     steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@v6
-        with:
-          go-version: '1.24.6'
-          cache-dependency-path: apps/linux/engine/go.sum
-      - name: Validate config and unit files
+      - name: Verify exact-source iOS build and publish
+        shell: bash
         run: |
           set -euo pipefail
-          bash -n install.sh
-          bash -n install-panel.sh
-          bash -n oneclick.sh
-          bash bundle.sh > "$RUNNER_TEMP/iwan-install.sh"
-          bash -n "$RUNNER_TEMP/iwan-install.sh"
-          curl -fsSL https://github.com/SagerNet/sing-box/releases/download/v1.12.12/sing-box-1.12.12-linux-amd64.tar.gz -o "$RUNNER_TEMP/sb.tar.gz"
-          echo "7c103cb2f9a7dc54cb82962043596718ed27989a478d6405f0939a9b775f889f  $RUNNER_TEMP/sb.tar.gz" | sha256sum -c
-          tar xzf "$RUNNER_TEMP/sb.tar.gz" -C "$RUNNER_TEMP"
-          export SING_BOX="$RUNNER_TEMP/sing-box-1.12.12-linux-amd64/sing-box"
-          python3 -m pip install PyYAML==6.0.3 cryptography aioquic==1.3.0
-          export IWAN_ENGINE="$RUNNER_TEMP/iwan-engine"
-          (cd engine && CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false -ldflags '-s -w' -tags with_clash_api,with_quic,with_wireguard,with_utls -o "$IWAN_ENGINE" .)
-          test -x "$IWAN_ENGINE" && test -x "$SING_BOX"
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qrencode
-          python3 -B -m unittest discover -v 2>&1 | tee "$RUNNER_TEMP/tests.log"
-          grep -q '^OK$' "$RUNNER_TEMP/tests.log"
-          python3 -B smoke_dns.py
-          python3 -B smoke_scale.py
-          python3 -m pip install playwright
-          python3 -m playwright install --with-deps chromium
-          python3 -B smoke_ui.py
-          python3 -B smoke_live.py
-          mkdir -p "$RUNNER_TEMP/units"
-          sed 's@/usr/local/lib/iwan-gateway/sdwand@/usr/bin/true@' iwan-tunnel@.service > "$RUNNER_TEMP/units/iwan-tunnel@.service"
-          cp iwan-panel.service iwan-proxy@.service "$RUNNER_TEMP/units/"
-          sudo systemd-analyze verify "$RUNNER_TEMP"/units/*.service
-      - name: Test fresh systemd install and second launch without a real account
-        run: |
-          set -euo pipefail
-          bash "$RUNNER_TEMP/iwan-install.sh" --help | grep -F -- '--no-login'
-          sudo bash "$RUNNER_TEMP/iwan-install.sh" --no-login </dev/null
-          sudo systemctl is-active --quiet iwan-panel
-          sudo test ! -e /etc/iwan-gateway/iwan0.conf
-          sudo flock /run/lock/iwan-install.lock bash -c 'if bash "$1" --no-login; then exit 1; fi' _ "$RUNNER_TEMP/iwan-install.sh"
-          # Blank IP cancels setup before collecting credentials or starting a tunnel.
-          python3 -m pip install pexpect==4.9.0
-          for trial in 1 2; do
-            python3 - <<'PYTEST'
-          import os, pexpect, sys
-          child = pexpect.spawn("sudo", ["bash", os.environ["RUNNER_TEMP"] + "/iwan-install.sh"],
-                                encoding="utf-8", timeout=170)
-          child.logfile_read = sys.stdout
-          child.expect_exact("派网入口 IP：")
-          child.sendline("")
-          child.expect(pexpect.EOF, timeout=15)
-          child.close()
-          assert child.exitstatus == 0
-          PYTEST
-            sudo systemctl is-active --quiet iwan-panel
-            sudo test -S /etc/iwan-gateway/admin.sock
-            sudo test ! -e /etc/iwan-gateway/iwan0.conf
-            curl -fsS http://127.0.0.1:18770/ -o "$RUNNER_TEMP/page.html"
-            grep -q '登录网关' "$RUNNER_TEMP/page.html"
+          [[ "$IOS_RUN" =~ ^[0-9]+$ ]]
+          repo="repos/$GITHUB_REPOSITORY"
+          for ((attempt=0; attempt<80; attempt++)); do
+            info=$(gh api "$repo/actions/runs/$IOS_RUN")
+            jq -e --arg sha "$SOURCE" '.head_sha == $sha and .path == ".github/workflows/ios.yml"' <<< "$info" >/dev/null
+            if [[ $(jq -r .status <<< "$info") == completed ]]; then break; fi
+            sleep 22
           done
-          sudo bash "$RUNNER_TEMP/iwan-install.sh" --upgrade
-          sudo cmp "$RUNNER_TEMP/iwan-engine" /usr/local/lib/iwan-gateway/iwan-engine
-          sudo /usr/local/sbin/iwan-ops backup
-          sudo /usr/local/sbin/iwan-ops status
-          sudo systemd-analyze verify /etc/systemd/system/iwan-user@.service /etc/systemd/system/iwan-maintenance.service /etc/systemd/system/iwan-maintenance.timer
-          sudo systemctl stop iwan-panel
-          printf 'ENCRYPT\n' | sudo /usr/local/sbin/iwan-ops vault
-          sudo test -f /etc/iwan-gateway/.vault
-          sudo systemctl start iwan-panel
-          sudo /usr/bin/python3 -IB -c 'import sys; sys.path.insert(0,"/usr/local/lib/iwan-gateway"); import login; assert login.state()==[]'
-          sudo /usr/bin/python3 -IB - <<'PYUSER'
-          import sys,time,secrets,base64
-          sys.path.insert(0,"/usr/local/lib/iwan-gateway")
-          import login
-          def job(action):
-              return login.request('/api/maintenance',dict(action=action))
-          assert job('enable')['timer']
-          assert not job('disable')['timer']
-          job('run')
-          for _ in range(20):
-              if job('status')['result']=='success':
-                  break
-              time.sleep(.5)
-          assert job('status')['result']=='success'
-          # Only a local relay is started. Never dial the vendor in CI.
-          login.request('/api/create',dict(name='iwan0',public='192.0.2.3',listen='127.0.0.1',
-              listen_port=31080,server='192.0.2.1',port=8000,mtu=1400,srlinks=1,
-              username='ci',password=secrets.token_hex(16),encrypt=1))
-          code=login.request('/api/node-link',dict(name='iwan0',qr=True))
-          assert base64.b64decode(code['png']).startswith(b'\x89PNG')
-          assert 'link' not in code
-          assert 'traffic' in login.request('/api/traffic',dict(name='iwan0'))
-          for op,host in [('egress','8.8.8.8'),('pool','8.8.4.4')]:
-              login.request('/api/'+op,dict(name='iwan0',kind='trojan',secret=secrets.token_hex(16),exit_port=443,sni='example.org',host=host,title='secondary'))
-          login.request('/api/balance',dict(name='iwan0',balance=dict(tcp=2,udp=11)))
-          login.request('/api/monitor',dict(name='iwan0',control_port='auto'))
-          assert login.state()[0]['balance']['udp']==11
-          import policytools,hashlib,tempfile
-          from pathlib import Path
-          url='https://example.org/public.txt'
-          login.request('/api/set-feed',dict(tag='media',url=url))
-          with tempfile.TemporaryDirectory() as d:
-              source=Path(d)/'public.txt'
-              source.write_text('DOMAIN,example.org\n')
-              digest=policytools.install_set('media',source,'/usr/local/bin/sing-box',publish=False)
-              login.request('/api/set-apply',dict(tag='media',digest=digest,source_id=hashlib.sha256(url.encode()).hexdigest()))
-              assert policytools.catalog()['media']==digest
-          login.request('/api/set-feed',dict(tag='media',url=''))
-          user=dict(uid='ci',port=31081,control=31082,paths=['iwan0'],rules='RULE-SET,media,iwan0',final='iwan0')
-          login.request('/api/user-save',user)
-          login.request('/api/user-start',user)
-          for _ in range(15):
-              row=login.request('/api/state',{})['users'][0]
-              if row['stats'].get('time'):
-                  break
-              time.sleep(1)
-          assert row['service']=='active' and 'used' in row['stats']
-          qr=login.request('/api/user-link',dict(user,format='links',qr=True,domain='https://example.org'))
-          assert base64.b64decode(qr['png']).startswith(b'\x89PNG')
-          qr=login.request('/api/user-link',dict(user,format='singbox',qr=True,mobile=True,domain='https://example.org'))
-          assert base64.b64decode(qr['png']).startswith(b'\x89PNG')
-          login.request('/api/user-delete',user)
-          assert not login.request('/api/state',{})['users']
-          PYUSER
-          sudo systemd-creds decrypt --name=iwan0.conf /etc/iwan-gateway/iwan0.conf - | grep -q '^username=ci$'
-          sudo systemd-creds decrypt --name=iwan0.json /etc/iwan-gateway/iwan0.json - | grep -q 'iwan_pool'
-          sudo systemd-analyze verify iwan-proxy@iwan0.service iwan-tunnel@iwan0.service
-          snapshot=$(sudo find /var/backups/iwan-gateway -name 'backup-*.enc' | head -1)
-          sudo systemctl stop iwan-panel
-          printf 'RESTORE\n' | sudo /usr/local/sbin/iwan-ops restore "$snapshot"
-          sudo test ! -e /etc/iwan-gateway/iwan0.conf
-          sudo systemctl start iwan-panel
-          sudo /usr/local/sbin/iwan-ops status
-          printf 'REMOVE\n' | sudo /usr/local/sbin/iwan-ops uninstall
-          sudo test -f /etc/iwan-gateway/admin.key
-          sudo test ! -e /usr/local/lib/iwan-gateway/panel.py
-      - name: Package gateway source and corresponding scheduler modules
-        run: |
-          tar czf "$RUNNER_TEMP/iwan-linux-gateway.tar.gz" -C ../.. apps/linux core LICENSE
-      - uses: actions/upload-artifact@v6
-        with:
-          name: linux-gateway
-          path: |
-            ${{ runner.temp }}/iwan-linux-gateway.tar.gz
-            ${{ runner.temp }}/iwan-install.sh
+          jq -e '.status == "completed" and .conclusion == "success"' <<< "$info" >/dev/null
+          meta=$(gh api "$repo/actions/runs/$IOS_RUN/artifacts" | jq -e '[.artifacts[] | select(.name == "iWAN-unsigned-needs-Apple-signing" and (.expired | not))] | select(length == 1) | .[0]')
+          id=$(jq -er '.id' <<< "$meta")
+          digest=$(jq -er '.digest | select(test("^sha256:[a-f0-9]{64}$")) | sub("^sha256:";"")' <<< "$meta")
+          gh api "$repo/actions/artifacts/$id/zip" > ci.zip
+          printf '%s  ci.zip\n' "$digest" | sha256sum --check --strict
+          mkdir assets
+          unzip -j ci.zip iWAN-unsigned.ipa iwan-ios-signing-tools.zip SHA256SUMS -d assets
+          (cd assets && sha256sum -c SHA256SUMS && printf '%s\n' "$SOURCE" > SOURCE_COMMIT && sha256sum iWAN-unsigned.ipa iwan-ios-signing-tools.zip SOURCE_COMMIT > SHA256SUMS)
+          cat > notes.md <<'NOTES'
+          ## iWAN Mobile iOS 签名诊断补丁
+
+          该构建会在主程序初始化前检查 App Group。无法访问共享容器时，主程序会显示签名配置诊断。Packet Tunnel 扩展也会在启动时独立检查，缺少共享容器权限时返回错误。
+
+          `iWAN-unsigned.ipa` 是未签名测试包。需要用 Apple 签名和匹配的描述文件签名后才能安装。主程序和 VPN 扩展需要正确配置同一个已注册的 App Group。签名工具和步骤见 `iwan-ios-signing-tools.zip`，包摘要见 `SHA256SUMS`。CI 验证构建和 IPA 结构，真机启动和 VPN 连通性仍待验证。
+
+          Linux 安装包仍见 [Linux v0.4.1](https://github.com/zhongyizhu11-jpg/Bnk/releases/tag/linux-v0.4.1)。
+          NOTES
+          printf '\n源码提交 `%s`。 [iOS CI](https://github.com/%s/actions/runs/%s)\n' "$SOURCE" "$GITHUB_REPOSITORY" "$IOS_RUN" >> notes.md
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SOURCE" --draft --prerelease --title 'iWAN Mobile iOS 1.14.12 · 签名启动补丁（测试版）' --notes-file notes.md assets/*
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets,isDraft,isPrerelease,targetCommitish | jq -e --arg sha "$SOURCE" '.isDraft and .isPrerelease and .targetCommitish == $sha and ([.assets[].name] | sort) == (["SHA256SUMS","SOURCE_COMMIT","iWAN-unsigned.ipa","iwan-ios-signing-tools.zip"] | sort)'
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
+          gh api "$repo/git/ref/tags/$TAG" | jq -e --arg sha "$SOURCE" '.object.sha == $sha'
