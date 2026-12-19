@@ -134,4 +134,11 @@ systemctl daemon-reload
 systemctl enable nginx
 systemctl enable --now bnk-public-renew.timer
 changed=0
-printf '\nSafari 后台地址：%s/\n查看管理密钥：cat /etc/iwan-gateway/admin.key\n登录后点「添加线路」。云安全组或主机防火墙须放行 TCP 80 和 8443，18770 保持仅本机。\n' "$url"
+printf '\nSafari 后台地址：%s/\n' "$url"
+if [[ -t 1 ]]; then
+    printf '管理密钥：\n%s\n' "$(cat /etc/iwan-gateway/admin.key)"
+    printf '%s\n' '请妥善保管管理密钥，分享截图前遮住这一行。'
+else
+    printf '%s\n' '查看管理密钥：cat /etc/iwan-gateway/admin.key'
+fi
+printf '%s\n' '登录后点「添加线路」。云安全组或主机防火墙须放行 TCP 80 和 8443，18770 保持仅本机。'
