@@ -605,7 +605,8 @@ def verify_path():
         result=test_path(chosen,str(dest),port,'/usr/local/bin/sing-box')
         ok=bool(result['tcp_echo'] and result['udp_replies']==result['udp_sent']>0)
     finally:
-        status=dict(time=int(time.time()),ok=ok,port=int(chosen['listen_port']))
+        status=dict(time=int(time.time()),ok=ok,port=int(chosen['listen_port']),
+                    fingerprint=g.verification_fingerprint(cfg))
         g.durable_replace(RUN/('iwan-verify-'+name+'.json'),json.dumps(status))
     print(json.dumps(result))
     print('回显仅反映本次所选端口与目标的往返情况。超时也可能由服务或防火墙造成。')

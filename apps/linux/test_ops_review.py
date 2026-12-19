@@ -182,19 +182,28 @@ class OpsReview(unittest.TestCase):
         with self.assertRaises(OSError):
             ops.backup(True)
 
-    def test_verify_only_listener_and_outcome(self):
+    def test_verify_records_listener_outcome_and_tested_config(self):
         entry=dict(type='shadowsocks',tag='private',listen_port=3456,password='private')
-        g.save(g.ROOT/'iwan0.json',json.dumps(dict(inbounds=[entry])))
+        cfg=dict(inbounds=[entry],outbounds=[dict(type='direct',tag='original')])
+        path=g.ROOT/'iwan0.json'
         for ok in (True,False):
+            g.durable_replace(path,json.dumps(cfg))
             result=dict(tcp_echo=True,udp_sent=10,udp_replies=10 if ok else 9)
-            with patch.object(g,'ready',return_value=True),patch('ops.test_path',return_value=result),\
+
+            def probe(*args):
+                updated=dict(cfg,outbounds=[dict(type='direct',tag='modified')])
+                g.durable_replace(path,json.dumps(updated))
+                return result
+
+            with patch.object(g,'ready',return_value=True),patch('ops.test_path',side_effect=probe),\
                  patch('builtins.input',side_effect=['iwan0','1','8.8.8.8','7000']),patch('time.time',return_value=123.9):
                 if ok:
                     ops.verify_path()
                 else:
                     with self.assertRaises(ValueError):
                         ops.verify_path()
-            self.assertEqual(json.loads((ops.RUN/'iwan-verify-iwan0.json').read_text()),dict(ok=ok,time=123,port=3456))
+            saved=json.loads((ops.RUN/'iwan-verify-iwan0.json').read_text())
+            self.assertEqual(saved,dict(ok=ok,time=123,port=3456,fingerprint=g.verification_fingerprint(cfg)))
 
     def test_download_deadline_and_categories(self):
         url='https://example.org/token'
