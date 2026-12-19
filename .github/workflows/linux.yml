@@ -104,7 +104,7 @@ jobs:
             if ssh "${ssh_args[@]}" tester@127.0.0.1 true; then break; fi
             sleep 2
           done
-          ssh "${ssh_args[@]}" tester@127.0.0.1 'sudo cloud-init status --wait; sudo test -c /dev/net/tun' 
+          ssh "${ssh_args[@]}" tester@127.0.0.1 'sudo cloud-init status --wait && sudo modprobe tun && sudo test -c /dev/net/tun'
           ssh "${ssh_args[@]}" tester@127.0.0.1 sudo bash -se <<'VM'
           set -euo pipefail
           . /etc/os-release
@@ -126,7 +126,7 @@ jobs:
           if bash bnk-install.sh > /tmp/blocked.log 2>&1; then echo 'Expected a preflight block' >&2; exit 1; fi
           grep -F 'APT 依赖检查失败' /tmp/blocked.log
           test ! -e /etc/iwan-gateway
-          apt-get --fix-broken --no-remove install "$stage/bnk-qa-modules.deb"
+          apt-get -y --fix-broken --no-remove install "$stage/bnk-qa-modules.deb"
           apt-get check
           test "$(dpkg-query -W -f='${db:Status-Status}' bnk-qa-existing)" = installed
           echo 'APT repair preserved the existing package when the matching version was available'
@@ -137,7 +137,7 @@ jobs:
           dpkg --force-depends --remove bnk-qa-modules
           if apt-get --fix-broken --no-remove install </dev/null; then echo 'Expected removal refusal' >&2; exit 1; fi
           # Explicitly approved removal of the synthetic package, only on this isolated VM.
-          apt-get --fix-broken remove bnk-qa-existing && bash /root/bnk-install.sh
+          apt-get -y --fix-broken remove bnk-qa-existing && bash /root/bnk-install.sh
           apt-get check
           sha256sum --quiet -c /tmp/bnk-key.sha256
           echo 'Explicit removal followed by installer rerun succeeded, and admin key was preserved'
