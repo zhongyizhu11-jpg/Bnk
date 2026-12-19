@@ -12,6 +12,13 @@
 
 已有网关时，先备份配置、密钥和规则集并保持面板运行，再将命令中两处 `--no-login` 改成 `--upgrade`。脚本源码见 [`apps/linux/oneclick.sh`](apps/linux/oneclick.sh)。
 
+### 安装失败或完成后怎么做
+
+如果看到 `Unmet dependencies`，安装停在系统依赖阶段。先在 VPS 运行 `sudo apt-get -s --fix-broken --no-remove install` 预览修复。确认计划后去掉 `-s` 重跑，再回到安装目录重试。`--no-remove` 会在需要卸载现有包时退出。若仍报错，保留输出以核对冲突包和软件源。
+
+安装成功后，在 VPS 运行 `systemctl is-active iwan-panel`，应显示 `active`。面板登录密钥在 VPS 本机通过 `sudo cat /etc/iwan-gateway/admin.key` 查看。用支持本地端口转发的 SSH 客户端将本机 `18770` 转到 VPS 的 `127.0.0.1:18770`。电脑端示例为 `ssh -N -L 127.0.0.1:18770:127.0.0.1:18770 用户名@VPS地址`。保持转发连接，在同一台设备打开 `http://127.0.0.1:18770` 登录并添加线路。
+
+
 手机通过加密代理连接自有 Linux VPS，VPS 运行派网授权客户端。手机只保存网关的代理配置，派网账号留在 VPS。可给不同用户单独发放订阅。
 
 **准备线路。** 先确认服务商允许 Linux 和所需的转发，并取得官方 iwan.conf 或入口、端口、MTU、SR 路径标签及加密参数。已有站点预设时可直接输入账号密码。仅凭桌面客户端账号暂时无法取回线路。请勿在仓库、工单或聊天中提交密码、配置、订阅和二维码。
