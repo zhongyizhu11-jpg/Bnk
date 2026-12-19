@@ -58,9 +58,9 @@ jobs:
           (cd android && sha256sum -c SHA256SUMS)
           (cd ios && sha256sum -c SHA256SUMS)
           cp linux/iwan-install.sh linux/iwan-linux-gateway.tar.gz assets/
-          cp android/iwan-android-unsigned.apk ios/iWAN-unsigned.ipa assets/
+          cp android/iwan-android-unsigned.apk ios/iWAN-unsigned.ipa ios/iwan-ios-signing-tools.zip assets/
           printf '%s\n' "$SOURCE" > assets/SOURCE_COMMIT
-          (cd assets && bash -n iwan-install.sh && bash iwan-install.sh --help && sha256sum iwan-install.sh iwan-linux-gateway.tar.gz SOURCE_COMMIT > SHA256SUMS && zip iwan-gateway.zip iwan-install.sh iwan-linux-gateway.tar.gz SOURCE_COMMIT SHA256SUMS && sha256sum iwan-install.sh iwan-linux-gateway.tar.gz iwan-gateway.zip iwan-android-unsigned.apk iWAN-unsigned.ipa SOURCE_COMMIT > SHA256SUMS && sha256sum -c SHA256SUMS)
+          (cd assets && bash -n iwan-install.sh && bash iwan-install.sh --help && sha256sum iwan-install.sh iwan-linux-gateway.tar.gz SOURCE_COMMIT > SHA256SUMS && zip iwan-gateway.zip iwan-install.sh iwan-linux-gateway.tar.gz SOURCE_COMMIT SHA256SUMS && sha256sum iwan-install.sh iwan-linux-gateway.tar.gz iwan-gateway.zip iwan-android-unsigned.apk iWAN-unsigned.ipa iwan-ios-signing-tools.zip SOURCE_COMMIT > SHA256SUMS && sha256sum -c SHA256SUMS)
           cat > notes.md <<'NOTES'
           ## Linux 网关 v0.4.1
 
@@ -68,11 +68,11 @@ jobs:
 
           下载 `iwan-gateway.zip` 并解压，运行 `sha256sum -c SHA256SUMS`。首次安装执行 `sudo bash iwan-install.sh`，只装面板可加 `--no-login`。升级前备份配置、独立密钥和规则集，保持面板运行，再执行 `sudo bash iwan-install.sh --upgrade`。在维护窗口重启相关代理和用户服务以载入新代码。命令行可用 `--help` 查看选项。
 
-          附带 Android ARM64/x86_64 和 iOS 的本轮 CI 构建，两份均未签名。Android 覆盖安装需要原发行证书对应的密钥，iOS 真机安装需要 Apple 签名及匹配的描述文件。Android 已签名历史测试包见 Beta 6。现场派网、手机真机、DNS/IPv6 防泄漏和实际断电仍待验收。
+          附带 Android ARM64/x86_64 和 iOS 的本轮 CI 构建，两份均未签名。Android 覆盖安装需要原发行证书对应的密钥，iOS 真机安装需要 Apple 签名及匹配的描述文件。附带 iOS 本地签名工具。Android 已签名历史测试包见 Beta 6。现场派网、手机真机、DNS/IPv6 防泄漏和实际断电仍待验收。
           NOTES
           printf '\n源码 `%s`。 [Linux CI](https://github.com/%s/actions/runs/%s) · [Android 构建](https://github.com/%s/actions/runs/%s) · [iOS 构建](https://github.com/%s/actions/runs/%s)\n' "$SOURCE" "$GITHUB_REPOSITORY" "$LINUX_RUN" "$GITHUB_REPOSITORY" "$ANDROID_RUN" "$GITHUB_REPOSITORY" "$IOS_RUN" >> notes.md
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SOURCE" --draft --title 'iWAN Linux 网关 v0.4.1' --notes-file notes.md assets/*
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets,isDraft,targetCommitish | jq -e --arg sha "$SOURCE" '.isDraft and .targetCommitish == $sha and ([.assets[].name] | sort) == (["SHA256SUMS","SOURCE_COMMIT","iwan-gateway.zip","iwan-install.sh","iwan-linux-gateway.tar.gz","iwan-android-unsigned.apk","iWAN-unsigned.ipa"] | sort)'
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets,isDraft,targetCommitish | jq -e --arg sha "$SOURCE" '.isDraft and .targetCommitish == $sha and ([.assets[].name] | sort) == (["SHA256SUMS","SOURCE_COMMIT","iwan-gateway.zip","iwan-install.sh","iwan-linux-gateway.tar.gz","iwan-android-unsigned.apk","iWAN-unsigned.ipa","iwan-ios-signing-tools.zip"] | sort)'
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
           gh api "$repo/git/ref/tags/$TAG" | jq -e --arg sha "$SOURCE" '.object.sha == $sha'
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,isDraft,isPrerelease | jq -e 'select((.isDraft | not) and (.isPrerelease | not)) | .url'
