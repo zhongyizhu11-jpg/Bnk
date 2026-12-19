@@ -237,7 +237,14 @@ def tcp_listeners(process, inodes):
                 continue
             address, port = fields[1].split(':')
             packed = struct.pack('=' + 'I'*words, *(int(address[i:i+8], 16) for i in range(0, len(address), 8)))
-            listeners.add((ipaddress.ip_address(packed), int(port, 16)))
+            ip = ipaddress.ip_address(packed)
+            port = int(port, 16)
+            listeners.add((ip, port))
+            if isinstance(ip, ipaddress.IPv6Address):
+                # Go may use a single dual-stack socket for an IPv4 wildcard.
+                ipv4 = ip.ipv4_mapped or (ipaddress.IPv4Address(0) if ip.is_unspecified else None)
+                if ipv4 is not None:
+                    listeners.add((ipv4, port))
     return listeners
 
 

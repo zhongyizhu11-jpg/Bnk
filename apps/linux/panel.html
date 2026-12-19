@@ -778,6 +778,8 @@ async function api(op,data={}){
   try{job=await requestJSON('job',{id})}
   catch(e){if(!token)throw e;throw Error('无法查询结果，请先核对服务状态 · '+id)}
  }
+ if(job.status==='archived')throw Error((job.outcome==='success'?'操作已完成，请刷新查看结果':'操作已失败，详细记录已过期')+' · '+id)
+ if(job.status==='interrupted')throw Error('操作曾受理，最终结果未知，请核对当前状态 · '+id)
  if(job.status!=='success'){if(job.code==='conflict')await refresh();throw Error((job.error||'操作结果未知，请刷新核对')+' · '+id)}
  if(state&&job.result?._revision)state.revision=job.result._revision
  return job.result
@@ -1797,7 +1799,7 @@ function lineDetails(detail,line,stopped){
  if(linePage==='概览'){
  const boot={enabled:'已开启',disabled:'已关闭',mixed:'两个服务不一致',unknown:'未知'}[line.boot]||'未知'
  const verify=line.verification
- node(detail,'p','muted',verify?`上次路径验证 · 端口 ${verify.port} · ${verify.ok?'通过':'失败'} · ${new Date(verify.time*1000).toLocaleString()}${verify.stale?'（已过期）':''}`:'尚未验证业务连通性，可在 VPS 执行 iwan-ops verify')
+ node(detail,'p','muted',verify?`上次路径验证 · 端口 ${verify.port} · ${verify.ok?'通过':'失败'} · ${new Date(verify.time*1000).toLocaleString()}${verify.stale?'（已过期）':''}`:'当前配置待验证，可在 VPS 执行 iwan-ops verify')
  const bootBar=node(detail,'div','flex')
  node(bootBar,'span','muted','开机启动 · '+boot+'（临时启停不改变此设置）')
  const toggle=button(bootBar,line.boot==='enabled'?'取消自启':'开启自启',async()=>{

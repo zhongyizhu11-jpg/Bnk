@@ -2,6 +2,7 @@
 """Local-only admin API and a separate read-only subscription HTTP listener."""
 import argparse
 import base64
+from copy import deepcopy
 import hashlib
 import hmac
 import ipaddress
@@ -27,7 +28,6 @@ from subscriptions import FORMATS,inventory,export,BUSINESS
 
 LOCK=threading.RLock()
 WRITER=threading.RLock()
-JOBS=adminops.Jobs()
 READS={'state','traffic','line-groups','line-connections','user-connections','user-generation','link','node-link','user-link','preset-read'}
 SLOW=set('start stop autostart split user-start user-stop user-delete rebind edit create pool import share balance dns monitor hops egress pin follow dedicated user-save account rekey user-rotate rotate delete preset-save preset-remove labels source'.split())
 
@@ -545,8 +545,9 @@ def host_info():
 
 
 class Store:
-    def __init__(self,root,binary):
+    def __init__(self,root,binary,jobs_path=None):
         self.root,self.binary=root,binary
+        self.jobs=adminops.Jobs(jobs_path if jobs_path is not None else root/'.admin-jobs.sqlite3')
         self.revision=secrets.token_hex(12)
         self.sessions={}
         self.last_login,self.retry=-1,0
@@ -675,7 +676,7 @@ class Store:
             user=self.users()[name]
             cfg,port=user['config'],user['control']
         probe=(lambda:relay.control(dict(config=cfg,control=port),'GET','/version')) if port else None
-        adminops.wait_core(name,kind,cfg,status,probe)
+        adminops.wait_core(name,kind,cfg,status,probe,control_port=port,binary=self.binary)
 
     def recover_services(self,changes,names,kind):
         try:
@@ -695,7 +696,8 @@ class Store:
         name=node['name']
         fields=dict(s.split('=',1) for s in g.read((self.root/(name+'.conf'))).splitlines() if '=' in s)
         data={k:fields[k] for k in ('port','server','mtu','encrypt','srlinks')}
-        cfg=self.config(name)
+        deployed=self.deployed(name)
+        cfg=canonical(deepcopy(deployed))
         data['control_port']=control_port(cfg)
         data.update((self.profiles() if profiles is None else profiles).get(name,{}))
         data.pop('managed',None)
@@ -722,7 +724,7 @@ class Store:
                 return status(name,kind)
             return rows.get('iwan-'+kind+'@'+name+'.service',{}).get('ActiveState','unknown')
         data['boot']=adminops.boot_state(rows or {},name)
-        data['verification']=adminops.verification(name,cfg)
+        data['verification']=adminops.verification(name,deployed)
         data['diagnostics']={k:{field:v for field,v in (rows or {}).get('iwan-'+k+'@'+name+'.service',{}).items()
                                 if field in ('NRestarts','ExecMainStatus')} for k in ('tunnel','proxy')}
         data.update(policy=policy(cfg),name=name,public=node['server'],listen_port=node['port'],listen=cfg['inbounds'][0]['listen'],
@@ -968,9 +970,7 @@ class Store:
             return adminops.set_boot(name,data['enabled'],service)
         if op in ('start','stop'):
             g.require(old,'无此线路')
-            order=['tunnel','proxy'] if op=='start' else ['proxy','tunnel']
-            for kind in order:
-                g.require(service(name,kind,op).returncode==0,'服务操作失败，请检查 systemd 状态')
+            adminops.line_power(name,op,service,status)
             return {}
         g.require(op in ('create','edit','delete','rekey','account','egress','dedicated','split','pool','pin','import','share','sync','follow','dns','monitor','balance','hops','rebind'),'未知操作')
         g.require((old is None)==(op=='create'),'线路不存在或重名')
@@ -1320,9 +1320,9 @@ class API(BaseHTTPRequestHandler):
             op=self.path[5:]
             g.require(isinstance(data,dict),'参数错误')
             if op=='job':
-                result=JOBS.request(data['id'])
+                result=store.jobs.request(data['id'])
             elif op in SLOW and '_job' in data:
-                result=JOBS.request(data.pop('_job'),lambda:execute_action(store,op,data))
+                result=store.jobs.request(data.pop('_job'),lambda:execute_action(store,op,data))
             else:
                 result=execute_action(store,op,data)
             self.reply(200,result)
@@ -1394,7 +1394,9 @@ if __name__=='__main__':
     parser.add_argument('--root',type=Path,default=g.ROOT)
     parser.add_argument('--binary',default='/usr/local/bin/sing-box')
     args=parser.parse_args()
-    store=Store(args.root,args.binary)
+    state_directory=os.environ.get('STATE_DIRECTORY')
+    jobs_path=Path(state_directory)/'admin-jobs.sqlite3' if state_directory else None
+    store=Store(args.root,args.binary,jobs_path)
     admin=server(store,False,18770)
     feed=server(store,True,18771)
     cli=cli_server(store)
