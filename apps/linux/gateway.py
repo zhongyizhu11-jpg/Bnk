@@ -119,6 +119,12 @@ def encode(path,value):
     return credential(path.name,value,True) if protected(path) else value
 
 
+def verification_fingerprint(cfg):
+    """Identify the complete deployed JSON configuration for a local verification receipt."""
+    canonical = json.dumps(cfg, sort_keys=True, separators=(',', ':'), ensure_ascii=True, allow_nan=False)
+    return hashlib.sha256(canonical.encode('utf-8')).hexdigest()
+
+
 def read(path):
     raw=path.read_text()
     return credential(path.name,raw,False) if protected(path) else raw

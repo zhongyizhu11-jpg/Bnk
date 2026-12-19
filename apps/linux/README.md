@@ -5,7 +5,7 @@
 
 - 面板「线路管理 → 概览」独立设置开机启动。临时启停保留自启策略。终端首次登录沿用接口就绪后自动启用的行为。
 - 面板写操作排队处理，任务编号只在本次面板进程内有效，结果保留约十分钟。网络中断时先检查实际状态，勿重复创建或轮换密钥。并发编辑提示版本冲突时先刷新。服务重启后核对监听与控制接口，恢复异常时检查 systemd 状态。
-- 接口 IPv4、服务进程和路径验证是三种不同状态。`iwan-ops verify` 仅记录本次开机最近一次手动验证的时间、入口端口与结果，15 分钟后标为过期。切换路径或修改配置后请重新验证。它无法覆盖手机链路或其他目标。
+- 接口 IPv4、服务进程和路径验证是三种不同状态。`iwan-ops verify` 仅记录本次开机最近一次手动验证的时间、入口端口与结果，15 分钟后标为过期。路径验证记录与当前落盘配置关联，配置变化后旧记录会失效。临时在线切换后请手动重新验证。它无法覆盖手机链路或其他目标。
 - 先将加密备份与密钥分开离线保存，另存规则目录。旧版保持面板运行，执行 `sudo bash iwan-install.sh --upgrade`。升级会检查新核心能否读取现有配置，并检查已就绪活动代理的监听，原进程保持运行。请在维护窗口重启对应代理及用户服务以加载新代码，已有连接会中断。请重新验证业务后再恢复自动维护。
 - 单个远程来源默认有 30 秒总预算。用户明细展示超过 8 MiB 会提示超限，计量独立流式解析。正常停止时尽力收尾，强制退出、接口异常或采样期间仍可能有误差。
 
@@ -19,6 +19,18 @@
 | SS、代理集及其他格式 | 依赖客户端及主配置 | 逐一验证导入、回退和解析路径 |
 
 真机测试应记录设备、系统、客户端版本、构建提交与脱敏结果。分别在 Wi-Fi、移动网络和切网后测试，核对预期出口、DNS、IPv6 和断线保护。禁止上传真实订阅或二维码。
+
+## 一键安装选项
+
+从 [最新 Linux 正式版](https://github.com/zhongyizhu11-jpg/Bnk/releases/latest) 下载 `iwan-gateway.zip`，解压后进入包目录。推荐 Debian 12，需 systemd、TUN 和管理员权限。安装程序支持 amd64 和 arm64。
+
+```bash
+sha256sum -c SHA256SUMS
+bash iwan-install.sh --check
+sudo bash iwan-install.sh
+```
+
+可用 `sudo bash iwan-install.sh --no-login` 先启动仅监听本机的面板，之后再用 SSH 转发打开管理页添加线路。`--help` 列出模式。升级时先离线保存备份、独立密钥和规则集，保持面板运行，再执行 `sudo bash iwan-install.sh --upgrade`。升级后在维护窗口重启相关代理和用户服务以载入新代码。
 
 ## 自用快速入门
 
@@ -181,14 +193,14 @@ NETWORK,udp,iwan0
 
 ### 备份和恢复
 
-sudo iwan-ops backup 将受管配置以 Fernet 加密到 /var/backups/iwan-gateway，保留最近 14 份。务必将 /etc/iwan-backup.key 单独离线保存。新版备份记录规则依赖、核心摘要与自启清单。计量默认不包含，可在 backup 和 restore 时均加 `--include-usage`，同一用户代次保留较高累计量。自启清单仅供核对。需另存规则目录、反代、外部预设和程序版本。恢复需要原密钥、当前已安装的网关和有效配置目录。先关闭定时任务并停止面板、用户、隧道和代理服务，执行 sudo iwan-ops restore /完整路径/backup-文件名.enc ，核对后按提示确认。旧目录保留，恢复会恢复旧订阅和历史密钥，请核对授权并按需换密钥。sudo iwan-ops uninstall 需交互确认，会停止服务及移除受管程序，保留配置、计数、密钥、第三方程序和反代，不应作为彻底擦除使用。
+sudo iwan-ops backup 将受管配置以 Fernet 加密到 /var/backups/iwan-gateway，保留最近 14 份。务必将 /etc/iwan-backup.key 单独离线保存。新版备份记录规则依赖、核心摘要与自启清单。计量默认不包含，可在 backup 和 restore 时均加 `--include-usage`，同一用户代次保留较高累计量。自启清单仅供核对。需另存规则目录、反代、外部预设和程序版本。恢复需要配置目录所在的 Linux 文件系统支持原子目录交换。若不支持，命令会保留现有配置并报错。恢复后请保留输出中显示的旧配置副本，直到新线路完成验收。恢复需要原密钥、当前已安装的网关和有效配置目录。先关闭定时任务并停止面板、用户、隧道和代理服务，执行 sudo iwan-ops restore /完整路径/backup-文件名.enc ，核对后按提示确认。旧目录保留，恢复会恢复旧订阅和历史密钥，请核对授权并按需换密钥。sudo iwan-ops uninstall 需交互确认，会停止服务及移除受管程序，保留配置、计数、密钥、第三方程序和反代，不应作为彻底擦除使用。
 
 测试边界包括本机多跳 TCP/UDP、手动切换核心出口、用户服务、面板和配置校验。未完成真实运营方登录、手机游戏、生产 HTTPS 部署、长期稳定性和安全审计。未完成硬件级设备绑定、精确带宽整形、自动改写 MTU 或完整 SRS 规则库管理。多入口自动测速与 72 小时测试已移出本次范围。
 
 
 ## 新 VPS 单文件安装
 
-适用空白 Debian 12+ 或 Ubuntu 22.04+，需要 systemd、可用 TUN 和 root，支持 amd64/arm64。从 [网关构建目录](https://github.com/zhongyizhu11-jpg/Bnk/tree/gateway-install/dist/linux) 下载 iwan-install.sh 和 SHA256SUMS，执行 `grep "  iwan-install.sh$" SHA256SUMS | sha256sum -c -` 校验脚本。也可在本目录执行 `bash bundle.sh > iwan-install.sh`。把文件上传至 VPS，在文件所在目录执行：
+适用空白 Debian 12+ 或 Ubuntu 22.04+，需要 systemd、可用 TUN 和 root，支持 amd64/arm64。从 [最新 Linux 正式版](https://github.com/zhongyizhu11-jpg/Bnk/releases/latest) 下载 iwan-install.sh 和 SHA256SUMS，执行 `grep "  iwan-install.sh$" SHA256SUMS | sha256sum -c -` 校验脚本。也可在本目录执行 `bash bundle.sh > iwan-install.sh`。把文件上传至 VPS，在文件所在目录执行：
 
 ```bash
 sudo bash iwan-install.sh

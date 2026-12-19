@@ -164,6 +164,12 @@ open class ExtensionProvider: NEPacketTunnelProvider {
     #endif
 
     override public init() {
+        #if os(iOS)
+            if FilePath.iOSStartupSigningError != nil {
+                super.init()
+                return
+            }
+        #endif
         LibboxPrepareCrashSignalHandlers()
         #if os(macOS)
             if Variant.useSystemExtension {
@@ -182,6 +188,11 @@ open class ExtensionProvider: NEPacketTunnelProvider {
     }
 
     override open func startTunnel(options startOptions: [String: NSObject]?) async throws {
+        #if os(iOS)
+            if let error = FilePath.iOSStartupSigningError {
+                throw ExtensionStartupError(error)
+            }
+        #endif
         let basePath: String
         let workingPath: String
         let tempPath: String
