@@ -42,3 +42,25 @@ for suffix in SUFFIXES:
 assert rewrite({'iCloud.'+BASE:[BASE+'.profile','group.'+BASE]},base)=={
     'iCloud.'+base:[base+'.profile','group.'+base]}
 print('All seven target profiles, negative cases and identifier rewriting passed')
+
+
+from pathlib import Path
+import plistlib
+import tempfile
+import zipfile
+from resign import inventory
+
+with tempfile.TemporaryDirectory() as root:
+    ipa=Path(root)/'test.ipa'
+    with zipfile.ZipFile(ipa,'w') as archive:
+        for suffix in SUFFIXES:
+            folder='Payload/iWAN.app'+('/PlugIns/'+suffix[1:]+'.appex' if suffix else '')
+            archive.writestr(folder+'/Info.plist',plistlib.dumps(dict(CFBundleIdentifier=BASE+suffix,AppGroupIdentifier='group.'+BASE,CFBundleExecutable='sample')))
+            archive.writestr(folder+'/sample',bytes.fromhex('cffaedfe0c000001'))
+    digest=hashlib.sha256(ipa.read_bytes()).hexdigest()
+    assert set(inventory(ipa,digest.upper()))==set(SUFFIXES)
+    for bad in (None,'invalid','0'*64):
+        try: inventory(ipa,bad)
+        except ValueError: pass
+        else: raise AssertionError('unverified build accepted')
+print('IPA manifest digest and target layout cases passed')

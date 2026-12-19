@@ -61,8 +61,11 @@ jobs:
           unzip -Z1 "$apk" | grep '^lib/arm64-v8a/libbox.so$'
           unzip -Z1 "$apk" | grep '^lib/x86_64/libbox.so$'
           cp "$apk" ../iwan-android-unsigned.apk
+          (cd .. && sha256sum iwan-android-unsigned.apk > SHA256SUMS)
       - uses: actions/upload-artifact@v6
         with:
           name: android-universal-unsigned
-          path: iwan-android-unsigned.apk
+          path: |
+            iwan-android-unsigned.apk
+            SHA256SUMS
           if-no-files-found: error

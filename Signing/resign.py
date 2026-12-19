@@ -1,4 +1,4 @@
-"""Offline signing for the pinned iWAN test build. No account or key upload."""
+"""Offline signing for verified iWAN builds. No account or key upload."""
 import argparse
 import hashlib
 import pathlib
@@ -22,12 +22,15 @@ VPN = 'com.apple.developer.networking.networkextension'
 TEAM = 'com.apple.developer.team-identifier'
 
 
-def inventory(ipa):
+def inventory(ipa, expected_sha256=None):
+    if expected_sha256 is not None:
+        check(re.fullmatch('[0-9a-fA-F]{64}', expected_sha256), 'SHA-256 格式错误')
+    allowed=(expected_sha256.lower(),) if expected_sha256 else (SHA,SHA_BETA6)
     with ipa.open('rb') as stream:
         digest = hashlib.sha256()
         for block in iter(lambda: stream.read(1024 * 1024), b''):
             digest.update(block)
-    check(digest.hexdigest() in (SHA,SHA_BETA6), '包与已验证的构建 1c82204 或 9c41262 不一致')
+    check(digest.hexdigest() in allowed, 'IPA 与可信构建的 SHA-256 不一致')
     with zipfile.ZipFile(ipa) as z:
         check(z.testzip() is None, '压缩包损坏')
         targets = {}
@@ -121,11 +124,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('ipa', type=P)
     parser.add_argument('--check', action='store_true')
+    parser.add_argument('--sha256', help='来自可信发布清单的 IPA SHA-256')
     parser.add_argument('--output', type=P, default=P('iWAN-development.ipa'))
     for key in ('profiles', 'base', 'team', 'udid', 'identity'):
         parser.add_argument('--' + key, type=P if key == 'profiles' else str)
     args = parser.parse_args()
-    targets = inventory(args.ipa)
+    targets = inventory(args.ipa, args.sha256)
     if args.check:
         for suffix in SUFFIXES:
             print(BASE + suffix, targets[suffix])

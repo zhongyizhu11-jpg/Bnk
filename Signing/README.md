@@ -1,6 +1,6 @@
 # iWAN Mobile 本地开发签名
 
-此工具支持 Bnk 的 9c41262 和 1c82204 构建。下载原始 iWAN-9c41262-unsigned.ipa 与 Signing 目录，使用 macOS、Python 3 和 Xcode 命令行工具。签名过程无需将证书或私钥上传至 GitHub。普通自建证书无法授权 iPhone 上的 Packet Tunnel。先核对原包摘要和七个目标。
+此工具内置 Bnk 9c41262 和 1c82204 的校验摘要。对更新的构建，从对应的可信发布或构建记录取得 IPA 的 SHA-256，将 `--sha256 <摘要>` 加到检查与签名命令。仍会校验应用和七个目标的布局。下载原始 iWAN-9c41262-unsigned.ipa 与 Signing 目录，使用 macOS、Python 3 和 Xcode 命令行工具。签名过程无需将证书或私钥上传至 GitHub。普通自建证书无法授权 iPhone 上的 Packet Tunnel。先核对原包摘要和七个目标。
 
 ```bash
 python3 Signing/resign.py iWAN-9c41262-unsigned.ipa --check
@@ -28,4 +28,4 @@ python3 Signing/resign.py iWAN-9c41262-unsigned.ipa --profiles "$HOME/iwan-profi
 
 输出 iWAN-development.ipa。使用 Xcode 的 Devices and Simulators 在对应设备安装，按系统要求开启开发者模式。脚本不自动申请权限、证书或注册设备。签名和描述文件校验不能代替真机验证。离线测试使用临时签名，运行结束会丢弃测试产物。未验证真实 Apple 身份签名及安装。
 
-从源码重新归档时在完整仓库执行 bash build-ios.sh，使用本机 Xcode 自动签名设置。新构建的 IPA 与本脚本固定的摘要不同。
+从源码重新归档时在完整仓库执行 bash build-ios.sh，使用本机 Xcode 自动签名设置。新构建的 IPA 使用与该产物一同生成的校验清单。
