@@ -7,33 +7,10 @@
 **首次安装**时，把下面整段一次复制到 VPS 的 SSH 终端执行。命令先检查 APT 依赖，再下载并校验 v0.4.1 安装脚本。确认面板可访问后才打印成功和登录步骤。
 
 ```bash
-bash <<'BNK_INSTALL'
-set -euo pipefail
-run=()
-if [ "$(id -u)" -ne 0 ]; then run=(sudo); fi
-if ! "${run[@]}" apt-get check; then
-  printf '%s\n' 'APT 依赖检查失败，Bnk 尚未安装。先预览修复：sudo apt-get -s --fix-broken --no-remove install' >&2
-  exit 1
-fi
-command -v curl >/dev/null || { echo '缺少 curl，请先安装 curl。' >&2; exit 1; }
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-cd "$work"
-curl -fsSL --retry 3 https://github.com/zhongyizhu11-jpg/Bnk/releases/download/linux-v0.4.1/iwan-install.sh -o iwan-install.sh
-printf '%s  %s\n' '1f478ca1e95beeacb4012067dad3a5c9ba8842c400f78b165373b9cee2b36391' iwan-install.sh | sha256sum -c -
-if ! "${run[@]}" bash iwan-install.sh --no-login; then
-  echo '安装未完成，请查看上方第一条错误。' >&2
-  exit 1
-fi
-if ! systemctl is-active --quiet iwan-panel || ! curl -fsS --retry 4 --retry-connrefused --max-time 5 http://127.0.0.1:18770/ -o /dev/null || ! "${run[@]}" test -s /etc/iwan-gateway/admin.key; then
-  echo '面板尚未就绪，请在 VPS 执行：systemctl status iwan-panel --no-pager' >&2
-  exit 1
-fi
-printf '\n%s\n' 'Bnk 安装完成，管理面板已就绪。' '在 VPS 查看登录密钥：sudo cat /etc/iwan-gateway/admin.key（root 可省略 sudo）' '在电脑终端开启转发：ssh -N -L 127.0.0.1:18770:127.0.0.1:18770 用户名@VPS公网IP' '在手机 SSH 客户端配置本地端口转发：本地 18770 → VPS 127.0.0.1:18770' '保持 SSH 转发，在同一设备打开 http://127.0.0.1:18770，输入管理密钥后点「添加线路」。'
-BNK_INSTALL
+curl -fsSLo bnk-install.sh https://raw.githubusercontent.com/zhongyizhu11-jpg/Bnk/main/install.sh && bash bnk-install.sh
 ```
 
-如果看到 `Unmet dependencies`，先运行 `sudo apt-get -s --fix-broken --no-remove install` 查看修复计划。确认后去掉 `-s` 执行，修复成功后再重贴安装命令。`--no-remove` 会在需要卸载现有包时退出。`root` 可省略 `sudo`。已有网关时，先备份配置、密钥和规则集并保持面板运行，再将上面命令中的 `--no-login` 改成 `--upgrade`。脚本源码见 [`apps/linux/oneclick.sh`](apps/linux/oneclick.sh)。
+如果看到 `Unmet dependencies`，先运行 `sudo apt-get -s --fix-broken --no-remove install` 查看修复计划。确认后去掉 `-s` 执行，修复成功后再重贴安装命令。`--no-remove` 会在需要卸载现有包时退出。`root` 可省略 `sudo`。已有网关时，先备份配置、密钥和规则集并保持面板运行，再将上面命令最后的 `bash bnk-install.sh` 改为 `bash bnk-install.sh --upgrade`。脚本源码见 [`apps/linux/oneclick.sh`](apps/linux/oneclick.sh)。
 
 ### 安装后登录面板
 
