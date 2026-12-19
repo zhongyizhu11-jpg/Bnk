@@ -2,7 +2,15 @@
 
 [最新 Linux 安装包](https://github.com/zhongyizhu11-jpg/Bnk/releases/latest) · [直接下载 v0.4.1 一键安装脚本](https://github.com/zhongyizhu11-jpg/Bnk/releases/download/linux-v0.4.1/iwan-install.sh) · [验证记录与面板截图](docs/gateway/README.md) · [历史测试包](https://github.com/zhongyizhu11-jpg/Bnk/releases/tag/linux-v0.4.0-beta.6) · [Linux 管理手册](apps/linux/README.md) · [Android ARM64 和 x86_64](apps/android/README.md) · [iOS 本地签名](Signing/README.md)
 
-Linux 部署请从 Release 下载 `iwan-gateway.zip`，解压并校验后执行 `sudo bash iwan-install.sh`。源码入口在 [`apps/linux/oneclick.sh`](apps/linux/oneclick.sh)，独立安装脚本由构建生成。
+## Linux VPS 一键安装
+
+首次安装时，在 VPS 的 SSH 终端复制执行下面这条命令。它会下载脚本、校验 SHA-256 并安装网关和本机管理面板。线路稍后配置。
+
+```bash
+(mkdir -p "$HOME/bnk-v0.4.1" && cd "$HOME/bnk-v0.4.1" && curl -fsSL --retry 3 https://github.com/zhongyizhu11-jpg/Bnk/releases/download/linux-v0.4.1/iwan-install.sh -o iwan-install.sh && curl -fsSL --retry 3 https://github.com/zhongyizhu11-jpg/Bnk/releases/download/linux-v0.4.1/SHA256SUMS -o SHA256SUMS && grep -E '^[0-9a-fA-F]{64}  iwan-install\.sh$' SHA256SUMS | sha256sum -c - && if [ "$(id -u)" -eq 0 ]; then bash iwan-install.sh --no-login; else sudo bash iwan-install.sh --no-login; fi)
+```
+
+已有网关时，先备份配置、密钥和规则集并保持面板运行，再将命令中两处 `--no-login` 改成 `--upgrade`。脚本源码见 [`apps/linux/oneclick.sh`](apps/linux/oneclick.sh)。
 
 手机通过加密代理连接自有 Linux VPS，VPS 运行派网授权客户端。手机只保存网关的代理配置，派网账号留在 VPS。可给不同用户单独发放订阅。
 
