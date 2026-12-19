@@ -1,4 +1,4 @@
-name: Stage Linux v0.4.0 draft
+name: Publish Linux v0.4.0 stable
 on: [workflow_dispatch]
 permissions:
   contents: write
@@ -7,44 +7,34 @@ jobs:
   publish:
     if: github.repository == 'zhongyizhu11-jpg/Bnk' && github.ref == 'refs/heads/release/linux-v0.4.0-draft'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 8
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: linux-v0.4.0
       SOURCE: 395321aec3c8108e2ffb3484cdb3fe174b361a9b
-      HASH: 2ec749c686d364a531106433dcbefb936a3894808658375164af38e098782ae2
+      TESTED_MAIN: 47c2eeab210dbc38d423fcfe76449cd7769c4037
+      RELEASE_ID: '488646363'
     steps:
-      - name: Verify and stage tested Linux artifacts
+      - name: Verify the approved draft and publish
         shell: bash
         run: |
-          for run in 50298724366 50298786136 50298767712; do
-            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$SOURCE" '.head_sha == $sha and .conclusion == "success"' >/dev/null
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          source_tree=$(gh api "$repo/git/commits/$SOURCE" --jq .tree.sha)
+          main_tree=$(gh api "$repo/git/commits/$TESTED_MAIN" --jq .tree.sha)
+          test "$source_tree" = "$main_tree"
+          gh api "$repo/actions/runs/50421458303" | jq -e --arg sha "$TESTED_MAIN" '.head_branch == "main" and .head_sha == $sha and .conclusion == "success"' >/dev/null
+          gh api "$repo/releases/$RELEASE_ID" > draft.json
+          jq -e --arg tag "$TAG" --arg source "$SOURCE" '.draft and (.prerelease | not) and .tag_name == $tag and .target_commitish == $source and ([.assets[].name] | sort) == (["SHA256SUMS","SOURCE_COMMIT","iwan-gateway.zip","iwan-install.sh","iwan-linux-gateway.tar.gz"] | sort) and all(.assets[]; .state == "uploaded" and (.digest | test("^sha256:[a-f0-9]{64}$")))' draft.json >/dev/null
+          gh api "$repo/releases/488205762" > beta.json
+          for asset in iwan-install.sh iwan-linux-gateway.tar.gz SOURCE_COMMIT SHA256SUMS; do
+            test "$(jq -er --arg name "$asset" '.assets[] | select(.name == $name) | .digest' draft.json)" = "$(jq -er --arg name "$asset" '.assets[] | select(.name == $name) | .digest' beta.json)"
           done
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17228245684" | jq -e --arg sha "$SOURCE" --arg digest "sha256:$HASH" '.workflow_run.id == 50298724366 and .workflow_run.head_sha == $sha and .digest == $digest and (.expired | not)' >/dev/null
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17228245684/zip" > ci.zip
-          printf '%s  ci.zip\n' "$HASH" | sha256sum --check --strict
-          mkdir release
-          unzip -j ci.zip iwan-install.sh iwan-linux-gateway.tar.gz -d release
-          cd release
-          bash -n iwan-install.sh
-          tar -tzf iwan-linux-gateway.tar.gz > "$RUNNER_TEMP/source-files.txt"
-          grep -Fx 'apps/linux/engine/group.go' "$RUNNER_TEMP/source-files.txt"
-          grep -Fx 'core/scheduler/pool.go' "$RUNNER_TEMP/source-files.txt"
-          printf '%s\n' "$SOURCE" > SOURCE_COMMIT
-          sha256sum iwan-install.sh iwan-linux-gateway.tar.gz SOURCE_COMMIT > SHA256SUMS
-          sha256sum -c SHA256SUMS
-          zip iwan-gateway.zip iwan-install.sh iwan-linux-gateway.tar.gz SOURCE_COMMIT SHA256SUMS
-          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
-          ## Linux 网关 v0.4.0
-
-          修复单向 UDP 的出口故障误判、延迟样本长期不更新、会话列表过大影响计量等问题。更新面板任务、自启、诊断、配置持久化、备份和升级检查。安装包含从对应源码构建的 amd64 和 arm64 调度核心。
-
-          下载 `iwan-gateway.zip` 并解压，运行 `sha256sum -c SHA256SUMS`。部署前可运行 `bash iwan-install.sh --check`。新机使用 `sudo bash iwan-install.sh`。升级前离线备份配置、密钥和规则集，保持面板运行，再执行 `sudo bash iwan-install.sh --upgrade`。在维护窗口重启相关代理和用户服务以载入新版。
-
-          源码提交为 `395321aec3c8108e2ffb3484cdb3fe174b361a9b`。[Linux CI](https://github.com/zhongyizhu11-jpg/Bnk/actions/runs/50298724366) 通过 73 项测试、Chromium 检查、回环转发、systemd 安装升级和备份恢复。[调度测试](https://github.com/zhongyizhu11-jpg/Bnk/actions/runs/50298786136) 和 [共享核心检查](https://github.com/zhongyizhu11-jpg/Bnk/actions/runs/50298767712) 通过。
-
-          真实派网、手机真机换网、DNS/IPv6 防泄漏、断电和异机恢复仍待现场验收。本次发布范围为 Linux 网关。
-          NOTES
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SOURCE" --draft --title 'iWAN Linux 网关 v0.4.0 · 调度与可靠性更新' --notes-file "$RUNNER_TEMP/notes.md" ./*
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets,isDraft,isPrerelease,targetCommitish | jq -e --arg sha "$SOURCE" '.isDraft and (.isPrerelease | not) and .targetCommitish == $sha and ([.assets[].name] | sort) == (["SHA256SUMS","SOURCE_COMMIT","iwan-gateway.zip","iwan-install.sh","iwan-linux-gateway.tar.gz"] | sort)'
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,isDraft | jq -e 'select(.isDraft) | .url'
+          {
+            printf '%s\n\n' '> **现场验收状态：未测。** 真实派网拨号与公网转发、手机真机与换网、断线时 DNS/IPv6 行为，以及断电和异机恢复尚无现场验证。生产升级前请先在维护窗口备份，并保留回退路径。'
+            jq -r '.body' draft.json
+            printf '\n%s\n' '合并后的 [主分支 Linux CI](https://github.com/zhongyizhu11-jpg/Bnk/actions/runs/50421458303) 也已通过。'
+          } > notes.md
+          jq -n --rawfile body notes.md '{draft:false,prerelease:false,make_latest:"true",body:$body}' > publish.json
+          gh api --method PATCH "$repo/releases/$RELEASE_ID" --input publish.json | jq -e --arg tag "$TAG" 'select((.draft | not) and (.prerelease | not) and .tag_name == $tag) | .html_url'
+          gh api "$repo/git/ref/tags/$TAG" | jq -e --arg sha "$SOURCE" '.object.sha == $sha'
