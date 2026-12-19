@@ -1,20 +1,20 @@
-name: Publish Linux Beta 7
+name: Stage Linux v0.4.0 draft
 on: [workflow_dispatch]
 permissions:
   contents: write
   actions: read
 jobs:
   publish:
-    if: github.repository == 'zhongyizhu11-jpg/Bnk' && github.ref == 'refs/heads/release/linux-v0.4.0-beta.7'
+    if: github.repository == 'zhongyizhu11-jpg/Bnk' && github.ref == 'refs/heads/release/linux-v0.4.0-draft'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
-      TAG: linux-v0.4.0-beta.7
+      TAG: linux-v0.4.0
       SOURCE: 395321aec3c8108e2ffb3484cdb3fe174b361a9b
       HASH: 2ec749c686d364a531106433dcbefb936a3894808658375164af38e098782ae2
     steps:
-      - name: Verify and publish tested Linux artifacts
+      - name: Verify and stage tested Linux artifacts
         shell: bash
         run: |
           for run in 50298724366 50298786136 50298767712; do
@@ -35,7 +35,7 @@ jobs:
           sha256sum -c SHA256SUMS
           zip iwan-gateway.zip iwan-install.sh iwan-linux-gateway.tar.gz SOURCE_COMMIT SHA256SUMS
           cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
-          ## Linux 网关 Beta 7
+          ## Linux 网关 v0.4.0
 
           修复单向 UDP 的出口故障误判、延迟样本长期不更新、会话列表过大影响计量等问题。更新面板任务、自启、诊断、配置持久化、备份和升级检查。安装包含从对应源码构建的 amd64 和 arm64 调度核心。
 
@@ -45,8 +45,6 @@ jobs:
 
           真实派网、手机真机换网、DNS/IPv6 防泄漏、断电和异机恢复仍待现场验收。本次发布范围为 Linux 网关。
           NOTES
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SOURCE" --draft --prerelease --title 'iWAN Linux 网关 v0.4.0 Beta 7 · 调度与可靠性更新' --notes-file "$RUNNER_TEMP/notes.md" ./*
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets,isDraft,isPrerelease,targetCommitish | jq -e --arg sha "$SOURCE" '.isDraft and .isPrerelease and .targetCommitish == $sha and ([.assets[].name] | sort) == (["SHA256SUMS","SOURCE_COMMIT","iwan-gateway.zip","iwan-install.sh","iwan-linux-gateway.tar.gz"] | sort)'
-          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
-          gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" | jq -e --arg sha "$SOURCE" '.object.sha == $sha'
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,isDraft,isPrerelease | jq -e 'select((.isDraft | not) and .isPrerelease) | .url'
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SOURCE" --draft --title 'iWAN Linux 网关 v0.4.0 · 调度与可靠性更新' --notes-file "$RUNNER_TEMP/notes.md" ./*
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets,isDraft,isPrerelease,targetCommitish | jq -e --arg sha "$SOURCE" '.isDraft and (.isPrerelease | not) and .targetCommitish == $sha and ([.assets[].name] | sort) == (["SHA256SUMS","SOURCE_COMMIT","iwan-gateway.zip","iwan-install.sh","iwan-linux-gateway.tar.gz"] | sort)'
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,isDraft | jq -e 'select(.isDraft) | .url'
