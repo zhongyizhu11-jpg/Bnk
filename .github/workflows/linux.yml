@@ -25,7 +25,7 @@ jobs:
   publish:
     if: github.repository == 'zhongyizhu11-jpg/Bnk' && github.ref == 'refs/heads/release/linux-v0.4.1'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 35
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: linux-v0.4.1
@@ -44,7 +44,14 @@ jobs:
           get_bundle(){
             local run=$1 workflow=$2 artifact=$3 dir=$4 meta id digest
             [[ "$run" =~ ^[0-9]+$ ]]
-            gh api "$repo/actions/runs/$run" | jq -e --arg sha "$SOURCE" --arg path ".github/workflows/$workflow" '.head_sha == $sha and .path == $path and .conclusion == "success"' >/dev/null
+            local info
+            for ((attempt=0; attempt<76; attempt++)); do
+              info=$(gh api "$repo/actions/runs/$run")
+              jq -e --arg sha "$SOURCE" --arg path ".github/workflows/$workflow" '.head_sha == $sha and .path == $path' <<< "$info" >/dev/null
+              if [[ $(jq -r .status <<< "$info") == completed ]]; then break; fi
+              sleep 20
+            done
+            jq -e '.status == "completed" and .conclusion == "success"' <<< "$info" >/dev/null
             meta=$(gh api "$repo/actions/runs/$run/artifacts" | jq -e --arg name "$artifact" '[.artifacts[] | select(.name == $name and (.expired | not))] | select(length == 1) | .[0]')
             id=$(jq -er '.id' <<< "$meta")
             digest=$(jq -er '.digest | select(test("^sha256:[a-f0-9]{64}$")) | sub("^sha256:";"")' <<< "$meta")
