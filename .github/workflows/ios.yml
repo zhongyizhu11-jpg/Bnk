@@ -54,13 +54,15 @@ jobs:
       - run: bash build-ios.sh --check
       - name: Verify fresh IPA target layout and record its digest
         run: |
-          (cd build && shasum -a 256 iWAN-unsigned.ipa > SHA256SUMS)
-          python3 -B Signing/resign.py build/iWAN-unsigned.ipa --check --sha256 "$(cut -d ' ' -f1 build/SHA256SUMS)"
+          zip -q build/iwan-ios-signing-tools.zip Signing/README.md Signing/resign.py Signing/export.py
+          (cd build && shasum -a 256 iWAN-unsigned.ipa iwan-ios-signing-tools.zip > SHA256SUMS)
+          python3 -B Signing/resign.py build/iWAN-unsigned.ipa --check --sha256 "$(head -n 1 build/SHA256SUMS | cut -d ' ' -f1)"
       - uses: actions/upload-artifact@v6
         with:
           name: iWAN-unsigned-needs-Apple-signing
           path: |
             build/iWAN-unsigned.ipa
+            build/iwan-ios-signing-tools.zip
             build/SHA256SUMS
           if-no-files-found: error
           retention-days: 7
