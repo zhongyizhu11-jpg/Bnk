@@ -82,12 +82,18 @@ NGINX
 }
 backup=$(mktemp)
 changed=0
+was_active=0
+if systemctl is-active --quiet nginx; then was_active=1; fi
+apply_nginx() {
+    nginx -t
+    if systemctl is-active --quiet nginx; then systemctl reload nginx; else systemctl start nginx; fi
+}
 [[ ! -f $site ]] || cp "$site" "$backup"
 cleanup() {
     status=$?
     if (( status != 0 && changed )); then
         if [[ -s $backup ]]; then install -m 0644 "$backup" "$site"; else rm -f "$site"; fi
-        nginx -t && systemctl reload nginx || true
+        if (( was_active )); then nginx -t && systemctl reload nginx || true; else systemctl stop nginx || true; fi
     fi
     rm -f "$backup"
 }
@@ -95,15 +101,13 @@ trap cleanup EXIT
 changed=1
 if [[ ! -s $cert/fullchain.pem || ! -s $cert/privkey.pem ]]; then
     render http > "$site"
-    nginx -t
-    systemctl reload nginx
+    apply_nginx
     if ! "${certbot[@]}" certonly --non-interactive --agree-tos --register-unsafely-without-email --preferred-profile shortlived --cert-name "$ip" --webroot -w "$webroot" --ip-address "$ip"; then
         fail 'IP 证书签发失败，请确认公网 TCP 80 能到达这台 VPS'
     fi
 fi
 render https > "$site"
-nginx -t
-systemctl reload nginx
+apply_nginx
 url="https://$ip:$port"
 opts=(--noproxy '*' --connect-to "$ip:$port:127.0.0.1:$port" --max-time 8)
 curl -fsS --retry 3 --retry-connrefused "${opts[@]}" "$url/" | grep -F '登录网关' >/dev/null
@@ -127,6 +131,7 @@ Persistent=true
 WantedBy=timers.target
 UNIT
 systemctl daemon-reload
+systemctl enable nginx
 systemctl enable --now bnk-public-renew.timer
 changed=0
 printf '\nSafari 后台地址：%s/\n查看管理密钥：cat /etc/iwan-gateway/admin.key\n登录后点「添加线路」。云安全组或主机防火墙须放行 TCP 80 和 8443，18770 保持仅本机。\n' "$url"
