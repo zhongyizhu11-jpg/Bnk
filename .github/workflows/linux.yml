@@ -65,3 +65,94 @@ jobs:
           sha256sum -c /tmp/prior
           test ! -e /etc/iwan-gateway
           SH
+  debian13-e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Start a real Debian 13 machine with systemd
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils
+          cd "$RUNNER_TEMP"
+          url=https://cloud.debian.org/images/cloud/trixie/latest
+          curl -fsSLo debian.qcow2 "$url/debian-13-genericcloud-amd64.qcow2"
+          curl -fsSLo SHA512SUMS "$url/SHA512SUMS"
+          grep '  debian-13-genericcloud-amd64.qcow2$' SHA512SUMS | sed 's/debian-13-genericcloud-amd64.qcow2$/debian.qcow2/' | sha512sum -c -
+          qemu-img resize debian.qcow2 10G
+          ssh-keygen -q -t ed25519 -N '' -f test-key
+          cat > user-data <<CLOUD
+          #cloud-config
+          users:
+            - name: tester
+              groups: [sudo]
+              sudo: ALL=(ALL) NOPASSWD:ALL
+              shell: /bin/bash
+              ssh_authorized_keys:
+                - $(cat test-key.pub)
+          CLOUD
+          printf 'instance-id: bnk-test\nlocal-hostname: bnk-test\n' > meta-data
+          cloud-localds seed.iso user-data meta-data
+          qemu-system-x86_64 -machine accel=kvm:tcg -m 2048 -smp 2 -display none -serial file:debian-console.log -daemonize -drive file=debian.qcow2,if=virtio,format=qcow2 -drive file=seed.iso,if=virtio,format=raw,readonly=on -netdev user,id=net,hostfwd=tcp:127.0.0.1:22022-:22 -device virtio-net-pci,netdev=net
+      - name: Repair broken APT, install, then log in through an SSH forward
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh_args=(-i "$RUNNER_TEMP/test-key" -p 22022 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=3)
+          for i in {1..90}; do
+            if ssh "${ssh_args[@]}" tester@127.0.0.1 true; then break; fi
+            sleep 2
+          done
+          ssh "${ssh_args[@]}" tester@127.0.0.1 'sudo cloud-init status --wait; sudo test -c /dev/net/tun' 
+          ssh "${ssh_args[@]}" tester@127.0.0.1 sudo bash -se <<'VM'
+          set -euo pipefail
+          . /etc/os-release
+          test "$VERSION_ID" = 13
+          printf 'VM: %s / systemd PID1: %s\n' "$PRETTY_NAME" "$(cat /proc/1/comm)"
+          test "$(cat /proc/1/comm)" = systemd
+          apt-get update -qq
+          apt-get install -y --no-install-recommends ca-certificates curl
+          cd /root
+          stage=$(mktemp -d)
+          for pkg in bnk-qa-existing bnk-qa-modules; do
+            mkdir -p "$stage/$pkg/DEBIAN"
+            printf 'Package: %s\nVersion: 0.7.1-1\nArchitecture: all\nMaintainer: QA <qa@example.org>\nDescription: Synthetic package for APT recovery test\n' "$pkg" > "$stage/$pkg/DEBIAN/control"
+            if [ "$pkg" = bnk-qa-existing ]; then printf '%s\n' 'Depends: bnk-qa-modules (= 0.7.1-1)' >> "$stage/$pkg/DEBIAN/control"; fi
+            dpkg-deb --build "$stage/$pkg" "$stage/$pkg.deb"
+          done
+          dpkg --unpack "$stage/bnk-qa-existing.deb"
+          curl -fsSLo bnk-install.sh https://raw.githubusercontent.com/zhongyizhu11-jpg/Bnk/main/install.sh
+          if bash bnk-install.sh > /tmp/blocked.log 2>&1; then echo 'Expected a preflight block' >&2; exit 1; fi
+          grep -F 'APT 依赖检查失败' /tmp/blocked.log
+          test ! -e /etc/iwan-gateway
+          apt-get --fix-broken --no-remove install "$stage/bnk-qa-modules.deb"
+          apt-get check
+          test "$(dpkg-query -W -f='${db:Status-Status}' bnk-qa-existing)" = installed
+          echo 'APT repair preserved the existing package when the matching version was available'
+          curl -fsSLo bnk-install.sh https://raw.githubusercontent.com/zhongyizhu11-jpg/Bnk/main/install.sh && bash bnk-install.sh
+          systemctl is-active --quiet iwan-panel
+          test -s /etc/iwan-gateway/admin.key
+          sha256sum /etc/iwan-gateway/admin.key >/tmp/bnk-key.sha256
+          dpkg --force-depends --remove bnk-qa-modules
+          if apt-get --fix-broken --no-remove install </dev/null; then echo 'Expected removal refusal' >&2; exit 1; fi
+          # Explicitly approved removal of the synthetic package, only on this isolated VM.
+          apt-get --fix-broken remove bnk-qa-existing && bash /root/bnk-install.sh
+          apt-get check
+          sha256sum --quiet -c /tmp/bnk-key.sha256
+          echo 'Explicit removal followed by installer rerun succeeded, and admin key was preserved'
+          VM
+          ssh "${ssh_args[@]}" -o ExitOnForwardFailure=yes -fNL 127.0.0.1:18770:127.0.0.1:18770 tester@127.0.0.1
+          curl -fsS http://127.0.0.1:18770/ > "$RUNNER_TEMP/dashboard.html"
+          grep -q '登录网关' "$RUNNER_TEMP/dashboard.html"
+          endpoint=http://127.0.0.1:18770/api/state
+          test "$(curl -sS -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{}' "$endpoint")" = 401
+          umask 077
+          auth=$(mktemp)
+          trap 'rm -f "$auth"' EXIT
+          printf 'Authorization: Bearer %s\n' "$(ssh "${ssh_args[@]}" tester@127.0.0.1 'sudo cat /etc/iwan-gateway/admin.key')" > "$auth"
+          curl -fsS -H "@$auth" -H 'Content-Type: application/json' -d '{}' "$endpoint" | jq -e '.lines == []'
+          echo 'Browser-facing HTTP login over SSH forwarding verified'
+      - name: Show guest console if the run fails
+        if: failure()
+        run: tail -80 "$RUNNER_TEMP/debian-console.log" || true
