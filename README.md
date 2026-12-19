@@ -6,10 +6,10 @@
 
 ### 一键开通公网 HTTPS 后台
 
-先放行 TCP `80` 和 `8443`。把 `你的VPS公网IP` 换成实际地址，在 VPS 上执行：
+在 VPS 的 SSH 终端复制执行。脚本自动检测公网 IPv4。云安全组需放行 TCP `80` 和 `8443`。
 
 ```bash
-curl -fsSLo bnk-public.sh https://raw.githubusercontent.com/zhongyizhu11-jpg/Bnk/main/install-public.sh && bash bnk-public.sh 你的VPS公网IP
+curl -fsSLo bnk-public.sh https://raw.githubusercontent.com/zhongyizhu11-jpg/Bnk/main/install-public.sh && bash bnk-public.sh
 ```
 
 安装完成后，用 Safari 打开终端显示的后台地址，输入下一行的管理密钥，点「添加线路」。

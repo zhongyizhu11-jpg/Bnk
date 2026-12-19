@@ -3,11 +3,25 @@ set -euo pipefail
 umask 077
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
-[[ $# == 1 ]] || fail '用法：bash bnk-public.sh VPS公网IPv4'
-[[ $EUID == 0 ]] || exec sudo bash "$0" "$@"
-ip=$1
-[[ $ip =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || fail '请输入 VPS 公网 IPv4'
-python3 -c 'import ipaddress,sys; a=ipaddress.IPv4Address(sys.argv[1]); sys.exit(not (a.is_global and not a.is_multicast))' "$ip" || fail '请输入有效的公网 IPv4'
+[[ $# -le 1 ]] || fail '用法：bash bnk-public.sh [VPS公网IPv4]'
+is_public_ipv4() {
+    python3 -c 'import ipaddress,sys
+try:
+    a=ipaddress.IPv4Address(sys.argv[1])
+except ValueError:
+    sys.exit(1)
+sys.exit(not (a.is_global and not a.is_multicast))' "$1"
+}
+ip=${1-}
+if (( $# == 0 )); then
+    read -r _ _ ip _ <<< "${SSH_CONNECTION-}"
+    if ! is_public_ipv4 "$ip"; then
+        ip=$(curl -4 --noproxy '*' -fsS --max-time 8 https://api.ipify.org) ||
+            fail '无法自动确定公网 IPv4。可手动执行：bash bnk-public.sh VPS公网IPv4'
+    fi
+fi
+is_public_ipv4 "$ip" || fail '无法确认有效的公网 IPv4'
+[[ $EUID == 0 ]] || exec sudo bash "$0" "$ip"
 apt-get check || fail 'APT 依赖异常，请修复后重试'
 port=8443
 site=/etc/nginx/conf.d/bnk-public.conf
