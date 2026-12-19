@@ -1,6 +1,6 @@
 # iWAN 网关与移动客户端
 
-[当前 Linux 安装包](https://github.com/zhongyizhu11-jpg/Bnk/tree/gateway-install/dist/linux) · [验证记录与面板截图](docs/gateway/README.md) · [历史测试包](https://github.com/zhongyizhu11-jpg/Bnk/releases/tag/linux-v0.4.0-beta.6) · [Linux 管理手册](apps/linux/README.md) · [Android ARM64 和 x86_64](apps/android/README.md) · [iOS 本地签名](Signing/README.md)
+[当前 Linux 正式版及一键安装包](https://github.com/zhongyizhu11-jpg/Bnk/releases/latest) · [验证记录与面板截图](docs/gateway/README.md) · [历史测试包](https://github.com/zhongyizhu11-jpg/Bnk/releases/tag/linux-v0.4.0-beta.6) · [Linux 管理手册](apps/linux/README.md) · [Android ARM64 和 x86_64](apps/android/README.md) · [iOS 本地签名](Signing/README.md)
 
 手机通过加密代理连接自有 Linux VPS，VPS 运行派网授权客户端。手机只保存网关的代理配置，派网账号留在 VPS。可给不同用户单独发放订阅。
 
@@ -9,7 +9,7 @@
 | 使用场景 | 操作 |
 |---|---|
 | iPhone 先用已有客户端 | 在「客户端与订阅」导出 Stash 等对应格式。独立 iOS 构建需 Apple 签名才能安装 |
-| 安卓手机 | 安装已签名 APK，进入「配置 → 新建配置」粘贴网关 SS 链接，或导入可信 HTTPS 订阅 |
+| 安卓手机 | 下载历史 Beta 6 的已签名测试 APK，安装后进入「配置 → 新建配置」粘贴网关 SS 链接，或导入可信 HTTPS 订阅 |
 | 一条线路分配多个出口 | 停止该线路，在「落地池」添加 2 至 16 个落地。进入「业务分流」指定游戏、视频等业务出口，或选择「落地调度」分别设置 TCP 和 UDP 算法 |
 | 检查切换结果 | 启用实时管理，在「实时连接」核对业务和出口。修改在线策略后，已有连接可继续走原出口，新连接按新策略分配 |
 

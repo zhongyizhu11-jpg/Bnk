@@ -55,6 +55,11 @@ jobs:
       - name: Test fresh systemd install and second launch without a real account
         run: |
           set -euo pipefail
+          bash "$RUNNER_TEMP/iwan-install.sh" --help | grep -F -- '--no-login'
+          sudo bash "$RUNNER_TEMP/iwan-install.sh" --no-login </dev/null
+          sudo systemctl is-active --quiet iwan-panel
+          sudo test ! -e /etc/iwan-gateway/iwan0.conf
+          sudo flock /run/lock/iwan-install.lock bash -c 'if bash "$1" --no-login; then exit 1; fi' _ "$RUNNER_TEMP/iwan-install.sh"
           # Blank IP cancels setup before collecting credentials or starting a tunnel.
           python3 -m pip install pexpect==4.9.0
           for trial in 1 2; do

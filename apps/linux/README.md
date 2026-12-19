@@ -20,6 +20,18 @@
 
 真机测试应记录设备、系统、客户端版本、构建提交与脱敏结果。分别在 Wi-Fi、移动网络和切网后测试，核对预期出口、DNS、IPv6 和断线保护。禁止上传真实订阅或二维码。
 
+## 一键安装选项
+
+从 [最新 Linux 正式版](https://github.com/zhongyizhu11-jpg/Bnk/releases/latest) 下载 `iwan-gateway.zip`，解压后进入包目录。推荐 Debian 12，需 systemd、TUN 和管理员权限。安装程序支持 amd64 和 arm64。
+
+```bash
+sha256sum -c SHA256SUMS
+bash iwan-install.sh --check
+sudo bash iwan-install.sh
+```
+
+可用 `sudo bash iwan-install.sh --no-login` 先启动仅监听本机的面板，之后再用 SSH 转发打开管理页添加线路。`--help` 列出模式。升级时先离线保存备份、独立密钥和规则集，保持面板运行，再执行 `sudo bash iwan-install.sh --upgrade`。升级后在维护窗口重启相关代理和用户服务以载入新代码。
+
 ## 自用快速入门
 
 1. 使用 SSH 转发打开本机管理页。登录用的是管理密钥，可在 VPS 终端用 `sudo cat /etc/iwan-gateway/admin.key` 查看。派网账号在添加线路时填写。
@@ -188,7 +200,7 @@ sudo iwan-ops backup 将受管配置以 Fernet 加密到 /var/backups/iwan-gatew
 
 ## 新 VPS 单文件安装
 
-适用空白 Debian 12+ 或 Ubuntu 22.04+，需要 systemd、可用 TUN 和 root，支持 amd64/arm64。从 [网关构建目录](https://github.com/zhongyizhu11-jpg/Bnk/tree/gateway-install/dist/linux) 下载 iwan-install.sh 和 SHA256SUMS，执行 `grep "  iwan-install.sh$" SHA256SUMS | sha256sum -c -` 校验脚本。也可在本目录执行 `bash bundle.sh > iwan-install.sh`。把文件上传至 VPS，在文件所在目录执行：
+适用空白 Debian 12+ 或 Ubuntu 22.04+，需要 systemd、可用 TUN 和 root，支持 amd64/arm64。从 [最新 Linux 正式版](https://github.com/zhongyizhu11-jpg/Bnk/releases/latest) 下载 iwan-install.sh 和 SHA256SUMS，执行 `grep "  iwan-install.sh$" SHA256SUMS | sha256sum -c -` 校验脚本。也可在本目录执行 `bash bundle.sh > iwan-install.sh`。把文件上传至 VPS，在文件所在目录执行：
 
 ```bash
 sudo bash iwan-install.sh

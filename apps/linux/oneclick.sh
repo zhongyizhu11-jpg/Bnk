@@ -4,6 +4,21 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")"
 fail(){ echo "$*" >&2; exit 1; }
+mode=${1:-install}
+[[ $# -le 1 ]] || fail "每次只能选择一个安装选项；用 --help 查看说明"
+case "$mode" in
+  --help|-h)
+    cat <<'HELP'
+用法：bash iwan-install.sh [--check | --no-login | --upgrade]
+  默认模式     安装完成后打开终端线路引导
+  --no-login   安装或启动本机面板，稍后配置线路，无需交互式终端
+  --check      校验内置调度核心和下载依赖，不安装服务
+  --upgrade    升级已安装网关，保留现有线路进程
+HELP
+    exit 0 ;;
+  ''|install|--check|--no-login|--upgrade) ;;
+  *) fail "未知选项：$mode；用 --help 查看说明" ;;
+esac
 case "$(uname -m)" in
  x86_64) arch=amd64; digest=7c103cb2f9a7dc54cb82962043596718ed27989a478d6405f0939a9b775f889f ;;
  aarch64) arch=arm64; digest=fbdafe76b417ef96abea90d450859db9eb97f411abdf9be7cd7204695892c8f7 ;;
@@ -22,7 +37,13 @@ install_engine(){
   install -m 755 "$tmp/engine" "$app/iwan-engine.new"
   mv -f "$app/iwan-engine.new" "$app/iwan-engine"
 }
-mode=${1:-install}
+if [[ $mode != --check ]]; then
+  [[ $EUID == 0 ]] || fail "请在 VPS 上使用 sudo 运行"
+  [[ -c /dev/net/tun && -d /run/systemd/system ]] || fail "需要 systemd 和 TUN"
+  command -v flock >/dev/null || fail "缺少 util-linux 的 flock"
+  exec 9>/run/lock/iwan-install.lock
+  flock -n 9 || fail "已有网关安装或升级正在运行"
+fi
 if [[ $mode == --upgrade ]]; then
   app=/usr/local/lib/iwan-gateway
   [[ $EUID == 0 && -f "$app/login.py" && -f /etc/iwan-gateway/admin.key ]] || fail "需要已安装的网关和 root 权限"
@@ -81,12 +102,12 @@ if [[ $mode == --upgrade ]]; then
   exit 0
 fi
 if [[ $mode != --check ]]; then
-  [[ $mode == install ]] || fail "仅支持 install、--upgrade 或 --check"
-  [[ $EUID == 0 && -t 0 ]] || fail "请在 VPS 交互终端用 sudo 运行"
-  [[ -c /dev/net/tun && -d /run/systemd/system ]] || fail "需要 systemd 和 TUN"
+  [[ $mode == --no-login || -t 0 ]] || fail "请使用交互终端，或加 --no-login"
   if [[ -x /usr/local/sbin/iwan-login && -f /usr/local/lib/iwan-gateway/login.py ]]; then
     systemctl start iwan-panel
-    exec /usr/local/sbin/iwan-login
+    if [[ $mode == --no-login ]]; then exit 0; fi
+    /usr/local/sbin/iwan-login
+    exit 0
   fi
   for p in /etc/iwan-gateway /usr/local/lib/iwan-gateway /usr/local/sbin/iwan-login /etc/systemd/system/iwan-{tunnel@,proxy@,panel}.service; do
     [[ ! -e $p && ! -L $p ]] || fail "发现已有安装 $p，已停止以保护原配置。请按 README 升级。"
@@ -120,5 +141,6 @@ install_engine
 bash install-panel.sh
 systemctl enable --now iwan-panel
 echo "管理服务仅监听本机。再次登录请执行 sudo /usr/local/sbin/iwan-login"
-# Keep EXIT cleanup active.
-/usr/local/sbin/iwan-login
+if [[ $mode != --no-login ]]; then
+  /usr/local/sbin/iwan-login
+fi
