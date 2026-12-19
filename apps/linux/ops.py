@@ -1,5 +1,7 @@
 #!/usr/bin/python3 -I
 """Root-only maintenance. Usage counters are opt-in. Live sockets are never archived."""
+import ctypes
+import errno
 import getpass
 import hashlib
 import ipaddress
@@ -212,6 +214,21 @@ def preflight(data,include_usage=False):
     return pending
 
 
+def _exchange_dirs(first, second):
+    libc = ctypes.CDLL(None, use_errno=True)
+    try:
+        renameat2 = libc.renameat2
+    except AttributeError:
+        raise OSError(errno.ENOSYS, os.strerror(errno.ENOSYS)) from None
+    renameat2.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    renameat2.restype = ctypes.c_int
+    at_fdcwd = -100
+    rename_exchange = 2
+    if renameat2(at_fdcwd, os.fsencode(first), at_fdcwd, os.fsencode(second), rename_exchange) != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error))
+
+
 def restore(file,include_usage=False):
     data=archive(file)
     files=data['files']
@@ -220,13 +237,14 @@ def restore(file,include_usage=False):
     g.require(not active.strip(),'请先停止网关相关服务和定时器')
     pending=preflight(data,include_usage)
     g.require(input('将恢复配置及历史密钥，确认请输入 RESTORE：')=='RESTORE','已取消')
-    with tempfile.TemporaryDirectory(dir=g.ROOT.parent) as d:
-        staged=Path(d)/'config'
-        staged.mkdir(mode=0o700)
+    # After exchange this sibling is the original tree at its permanent backup path.
+    previous = Path(tempfile.mkdtemp(prefix='iwan-before-', dir=g.ROOT.parent))
+    staged_info = previous.lstat()
+    try:
         if (g.ROOT/'.vault').exists():
-            g.save(staged/'.vault','systemd-host-v1')
+            g.save(previous/'.vault','systemd-host-v1')
         for name,value in files.items():
-            g.save(staged/name,g.encode(staged/name,value))
+            g.save(previous/name,g.encode(previous/name,value))
             if re.fullmatch(r'iwan[0-9]+\.json',name):
                 with tempfile.TemporaryDirectory(dir='/dev/shm') as td:
                     test=Path(td)/name
@@ -237,6 +255,8 @@ def restore(file,include_usage=False):
                     test=Path(td)/name
                     g.save(test,json.dumps(json.loads(value)['config']))
                     g.check_config(str(SING_BOX),test)
+        g.sync_dir(previous)
+        g.sync_dir(previous.parent)
         backup(include_usage)
         # Services are stopped. Import only monotonic counters, before activating the new tree.
         for path,stats in pending.items():
@@ -246,15 +266,16 @@ def restore(file,include_usage=False):
             g.durable_replace(path,json.dumps(stats))
             owner=path.parent.stat()
             os.chown(path,owner.st_uid,owner.st_gid,follow_symlinks=False)
-        previous=g.ROOT.with_name('iwan-before-'+str(time.time_ns()))
-        os.rename(g.ROOT,previous)
         try:
-            os.rename(staged,g.ROOT)
-        except BaseException:
-            os.rename(previous,g.ROOT)
-            raise
+            _exchange_dirs(previous, g.ROOT)
+        except OSError as exc:
+            raise PreflightError(f'无法原子切换配置目录 {g.ROOT}（{exc.strerror}）') from exc
         g.sync_dir(g.ROOT.parent)
         print('原目录保留在',previous,'请核对密钥、用户额度和自启项再启动服务。')
+    finally:
+        # An exception can arrive after the syscall succeeds. Only remove our staged inode.
+        if os.path.samestat(previous.lstat(), staged_info):
+            shutil.rmtree(previous)
 
 
 def validate(url):

@@ -1,9 +1,12 @@
 """Regression coverage for root-only operations with no live network or services."""
 import contextlib
+import errno
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
+import signal
 import socket
 import tempfile
 import threading
@@ -22,7 +25,7 @@ class OpsReview(unittest.TestCase):
         self.addCleanup(stack.close)
         tmp=Path(stack.enter_context(tempfile.TemporaryDirectory()))
         root=tmp/'config'
-        root.mkdir()
+        root.mkdir(mode=0o700)
         stack.enter_context(patch.object(g,'ROOT',root))
         stack.enter_context(patch.object(policytools,'SETS',tmp/'rules'))
         stack.enter_context(patch.multiple(ops,KEY=tmp/'key',DEST=tmp/'archives',RUN=tmp,
@@ -61,6 +64,81 @@ class OpsReview(unittest.TestCase):
         with patch('builtins.input',return_value='RESTORE'):
             ops.restore(old)
         self.assertEqual(ops.snapshot(),files)
+
+    def _restore_fixture(self):
+        restored = {'admin.key': 'new admin', 'feed.key': 'new feed'}
+        for name, content in restored.items():
+            (g.ROOT/name).write_text(content)
+        saved = ops.backup()
+        original = {'admin.key': 'old admin', 'feed.key': 'old feed', 'local-only': 'keep'}
+        for name, content in original.items():
+            (g.ROOT/name).write_text(content)
+        return saved, restored, original
+
+    def _assert_restore_trees(self, live, retained):
+        backups = list(g.ROOT.parent.glob('iwan-before-*'))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual({p.name: p.read_text() for p in g.ROOT.iterdir()}, live)
+        self.assertEqual({p.name: p.read_text() for p in backups[0].iterdir()}, retained)
+        self.assertEqual(backups[0].stat().st_mode & 0o077, 0)
+        return backups[0]
+
+    def _kill_restore_at_exchange(self, after_exchange):
+        saved, restored, original = self._restore_fixture()
+        original_inode = g.ROOT.stat()
+        exchange = ops._exchange_dirs
+
+        def interrupt(staged, root):
+            if after_exchange:
+                exchange(staged, root)
+            os.kill(os.getpid(), signal.SIGKILL)
+
+        with patch('builtins.input', return_value='RESTORE'), patch.object(ops, '_exchange_dirs', interrupt):
+            pid = os.fork()
+            if pid == 0:
+                try:
+                    ops.restore(saved)
+                finally:
+                    os._exit(99)
+            _, status = os.waitpid(pid, 0)
+        self.assertEqual(os.waitstatus_to_exitcode(status), -signal.SIGKILL)
+        if after_exchange:
+            backup = self._assert_restore_trees(restored, original)
+            self.assertTrue(os.path.samestat(backup.stat(), original_inode))
+        else:
+            self._assert_restore_trees(original, restored)
+            self.assertTrue(os.path.samestat(g.ROOT.stat(), original_inode))
+
+    def test_restore_killed_before_exchange_keeps_live_config(self):
+        self._kill_restore_at_exchange(after_exchange=False)
+
+    def test_restore_killed_after_exchange_keeps_both_trees(self):
+        self._kill_restore_at_exchange(after_exchange=True)
+
+    def test_restore_interrupt_after_exchange_preserves_original(self):
+        saved, restored, original = self._restore_fixture()
+        exchange = ops._exchange_dirs
+
+        def interrupt(staged, root):
+            exchange(staged, root)
+            raise KeyboardInterrupt
+
+        with patch('builtins.input', return_value='RESTORE'), patch.object(ops, '_exchange_dirs', interrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                ops.restore(saved)
+        self._assert_restore_trees(restored, original)
+
+    def test_restore_exchange_unavailable_leaves_original_in_place(self):
+        saved, _, original = self._restore_fixture()
+        original_inode = g.ROOT.stat()
+        for error in (errno.ENOSYS, errno.EOPNOTSUPP, errno.EXDEV):
+            with self.subTest(error=error), patch('builtins.input', return_value='RESTORE'), \
+                 patch.object(ops, '_exchange_dirs', side_effect=OSError(error, os.strerror(error))):
+                with self.assertRaisesRegex(ops.PreflightError, '无法原子切换配置目录'):
+                    ops.restore(saved)
+                self.assertTrue(os.path.samestat(g.ROOT.stat(), original_inode))
+                self.assertEqual({p.name: p.read_text() for p in g.ROOT.iterdir()}, original)
+                self.assertEqual(list(g.ROOT.parent.glob('iwan-before-*')), [])
 
     def test_rules_and_usage(self):
         policytools.SETS.mkdir()
