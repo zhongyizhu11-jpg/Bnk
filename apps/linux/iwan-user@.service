@@ -10,6 +10,8 @@ StateDirectory=iwan-user-%i
 StateDirectoryMode=0700
 LoadCredential=relay.json:/etc/iwan-gateway/user-%i.json
 ExecStart=/usr/bin/python3 -IB /usr/local/lib/iwan-gateway/relay.py
+# Let the supervisor collect final counters before terminating sing-box.
+KillMode=mixed
 Restart=on-failure
 RestartSec=10
 ProtectSystem=strict

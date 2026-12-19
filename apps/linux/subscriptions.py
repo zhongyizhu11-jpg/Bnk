@@ -7,10 +7,10 @@ from urllib.parse import quote
 import gateway
 
 FORMATS = {
-    'stash': ('Stash', 'Stash.yaml', '策略组与默认出口'),
-    'mihomo': ('Clash Meta / Mihomo', 'Mihomo.yaml', '策略组与默认出口'),
-    'stashrules': ('Stash · 业务分流','Stash-Rules.yaml','国内默认直连，游戏默认固定第一主节点。请检查客户端 GeoIP 库。'),
-    'mihomorules': ('Mihomo · 业务分流','Mihomo-Rules.yaml','国内默认直连，游戏默认固定第一主节点。请检查客户端 GeoIP 库。'),
+    'stash': ('Stash', 'Stash.yaml', '默认走出口，DNS 由客户端管理'),
+    'mihomo': ('Clash Meta / Mihomo', 'Mihomo.yaml', '默认走出口，DNS 由客户端管理'),
+    'stashrules': ('Stash · 业务分流','Stash-Rules.yaml','国内默认直连，游戏默认第一主节点。请核对客户端 DNS 和 GeoIP。'),
+    'mihomorules': ('Mihomo · 业务分流','Mihomo-Rules.yaml','国内默认直连，游戏默认第一主节点。请核对客户端 DNS 和 GeoIP。'),
     'provider': ('Clash 代理集', 'proxies.yaml', '仅节点，用于 proxy-providers'),
     'singbox': ('sing-box', 'sing-box.json', 'TUN、加密 DNS 与出口选择'),
     'singfake': ('sing-box · Fake-IP','sing-fake.json','适用 1.12 系列，自动路由与 DNS 接管。请勿与其他占用虚拟地址池的 VPN 并用。'),

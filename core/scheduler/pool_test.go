@@ -131,3 +131,34 @@ func TestParallelReservations(t *testing.T) {
 		t.Fatal("leak")
 	}
 }
+
+func TestMissingLatencyIsNotFast(t *testing.T) {
+	for _, mode := range []Mode{LowestLatency, LeastResponse, Quality, EWMA, Adaptive} {
+		p, err := New(Policy{Mode: mode, Cooldown: time.Hour})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := samples()
+		s[0].Latency, s[0].Response = 0, 0
+		if err := p.Refresh(s, ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.Acquire(flow(0)); err != nil {
+			t.Fatal(err)
+		}
+		if err := p.Refresh(s, "b"); err != nil {
+			t.Fatal(err)
+		}
+		if id, err := p.Acquire(flow(1)); err != nil || id != "b" {
+			t.Fatal(mode, id, err)
+		}
+		id, release, err := p.Reserve(flow(2), "a")
+		if err != nil || id != "a" {
+			t.Fatal(mode, id, err)
+		}
+		release()
+		if id, _ := p.Acquire(flow(0)); id != "a" {
+			t.Fatal("live session moved")
+		}
+	}
+}

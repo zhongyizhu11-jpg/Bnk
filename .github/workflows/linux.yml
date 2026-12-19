@@ -1,152 +1,50 @@
-name: Linux gateway
-on:
-  workflow_dispatch:
-  push:
-    paths: ['apps/linux/**', '.github/workflows/linux.yml']
+name: Stage Linux v0.4.0 draft
+on: [workflow_dispatch]
 permissions:
-  contents: read
+  contents: write
+  actions: read
 jobs:
-  gateway:
+  publish:
+    if: github.repository == 'zhongyizhu11-jpg/Bnk' && github.ref == 'refs/heads/release/linux-v0.4.0-draft'
     runs-on: ubuntu-latest
-    timeout-minutes: 8
-    defaults:
-      run:
-        working-directory: apps/linux
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: linux-v0.4.0
+      SOURCE: 395321aec3c8108e2ffb3484cdb3fe174b361a9b
+      HASH: 2ec749c686d364a531106433dcbefb936a3894808658375164af38e098782ae2
     steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - name: Validate config and unit files
+      - name: Verify and stage tested Linux artifacts
+        shell: bash
         run: |
-          bash -n install.sh
-          bash -n install-panel.sh
-          bash -n oneclick.sh
-          bash bundle.sh > "$RUNNER_TEMP/iwan-install.sh"
-          bash -n "$RUNNER_TEMP/iwan-install.sh"
-          curl -fsSL https://github.com/SagerNet/sing-box/releases/download/v1.12.12/sing-box-1.12.12-linux-amd64.tar.gz -o "$RUNNER_TEMP/sb.tar.gz"
-          echo "7c103cb2f9a7dc54cb82962043596718ed27989a478d6405f0939a9b775f889f  $RUNNER_TEMP/sb.tar.gz" | sha256sum -c
-          tar xzf "$RUNNER_TEMP/sb.tar.gz" -C "$RUNNER_TEMP"
-          export SING_BOX="$RUNNER_TEMP/sing-box-1.12.12-linux-amd64/sing-box"
-          python3 -m pip install PyYAML==6.0.3 cryptography aioquic==1.3.0
-          python3 -B test_gateway.py
-          python3 -B test_panel.py
-          python3 -B test_chain.py
-          python3 -B smoke_dns.py
-          python3 -B smoke_scale.py
-          export IWAN_ENGINE="$RUNNER_TEMP/iwan-engine"
-          curl -fsSL --retry 3 https://raw.githubusercontent.com/zhongyizhu11-jpg/Bnk/95d828ebe16baae15a793f437a9f89a366daedde/dist/engine/iwan-engine-amd64 -o "$IWAN_ENGINE"
-          echo "2073c1ccea1ff4cb2f56d801b7d831318ca2e87af8c00a862090f2eb44bd4a94  $IWAN_ENGINE" | sha256sum -c
-          chmod 755 "$IWAN_ENGINE"
-          python3 -B -m unittest -v test_engine
-          python3 -B -m unittest -v test_acceptance
-          mkdir -p "$RUNNER_TEMP/units"
-          sed 's@/usr/local/lib/iwan-gateway/sdwand@/usr/bin/true@' iwan-tunnel@.service > "$RUNNER_TEMP/units/iwan-tunnel@.service"
-          cp iwan-panel.service iwan-proxy@.service "$RUNNER_TEMP/units/"
-          sudo systemd-analyze verify "$RUNNER_TEMP"/units/*.service
-      - name: Test fresh systemd install and second launch without a real account
-        run: |
-          set -euo pipefail
-          # Blank IP cancels setup before collecting credentials or starting a tunnel.
-          python3 -m pip install pexpect==4.9.0
-          for trial in 1 2; do
-            python3 - <<'PYTEST'
-          import os, pexpect, sys
-          child = pexpect.spawn("sudo", ["bash", os.environ["RUNNER_TEMP"] + "/iwan-install.sh"],
-                                encoding="utf-8", timeout=170)
-          child.logfile_read = sys.stdout
-          child.expect_exact("派网入口 IP：")
-          child.sendline("")
-          child.expect(pexpect.EOF, timeout=15)
-          child.close()
-          assert child.exitstatus == 0
-          PYTEST
-            sudo systemctl is-active --quiet iwan-panel
-            sudo test -S /etc/iwan-gateway/admin.sock
-            sudo test ! -e /etc/iwan-gateway/iwan0.conf
-            curl -fsS http://127.0.0.1:18770/ -o "$RUNNER_TEMP/page.html"
-            grep -q '登录网关' "$RUNNER_TEMP/page.html"
+          for run in 50298724366 50298786136 50298767712; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$SOURCE" '.head_sha == $sha and .conclusion == "success"' >/dev/null
           done
-          sudo bash "$RUNNER_TEMP/iwan-install.sh" --upgrade
-          sudo test -x /usr/local/lib/iwan-gateway/iwan-engine
-          sudo /usr/local/sbin/iwan-ops backup
-          sudo /usr/local/sbin/iwan-ops status
-          sudo systemd-analyze verify /etc/systemd/system/iwan-user@.service /etc/systemd/system/iwan-maintenance.service /etc/systemd/system/iwan-maintenance.timer
-          sudo systemctl stop iwan-panel
-          printf 'ENCRYPT\n' | sudo /usr/local/sbin/iwan-ops vault
-          sudo test -f /etc/iwan-gateway/.vault
-          sudo systemctl start iwan-panel
-          sudo /usr/bin/python3 -IB -c 'import sys; sys.path.insert(0,"/usr/local/lib/iwan-gateway"); import login; assert login.state()==[]'
-          sudo /usr/bin/python3 -IB - <<'PYUSER'
-          import sys,time,secrets,base64
-          sys.path.insert(0,"/usr/local/lib/iwan-gateway")
-          import login
-          def job(action):
-              return login.request('/api/maintenance',dict(action=action))
-          assert job('enable')['timer']
-          assert not job('disable')['timer']
-          job('run')
-          for _ in range(20):
-              if job('status')['result']=='success':
-                  break
-              time.sleep(.5)
-          assert job('status')['result']=='success'
-          # Only a local relay is started. Never dial the vendor in CI.
-          login.request('/api/create',dict(name='iwan0',public='192.0.2.3',listen='127.0.0.1',
-              listen_port=31080,server='192.0.2.1',port=8000,mtu=1400,srlinks=1,
-              username='ci',password=secrets.token_hex(16),encrypt=1))
-          code=login.request('/api/node-link',dict(name='iwan0',qr=True))
-          assert base64.b64decode(code['png']).startswith(b'\x89PNG')
-          assert 'link' not in code
-          assert 'traffic' in login.request('/api/traffic',dict(name='iwan0'))
-          for op,host in [('egress','8.8.8.8'),('pool','8.8.4.4')]:
-              login.request('/api/'+op,dict(name='iwan0',kind='trojan',secret=secrets.token_hex(16),exit_port=443,sni='example.org',host=host,title='secondary'))
-          login.request('/api/balance',dict(name='iwan0',balance=dict(tcp=2,udp=11)))
-          login.request('/api/monitor',dict(name='iwan0',control_port='auto'))
-          assert login.state()[0]['balance']['udp']==11
-          import policytools,hashlib,tempfile
-          from pathlib import Path
-          url='https://example.org/public.txt'
-          login.request('/api/set-feed',dict(tag='media',url=url))
-          with tempfile.TemporaryDirectory() as d:
-              source=Path(d)/'public.txt'
-              source.write_text('DOMAIN,example.org\n')
-              digest=policytools.install_set('media',source,'/usr/local/bin/sing-box',publish=False)
-              login.request('/api/set-apply',dict(tag='media',digest=digest,source_id=hashlib.sha256(url.encode()).hexdigest()))
-              assert policytools.catalog()['media']==digest
-          login.request('/api/set-feed',dict(tag='media',url=''))
-          user=dict(uid='ci',port=31081,control=31082,paths=['iwan0'],rules='RULE-SET,media,iwan0',final='iwan0')
-          login.request('/api/user-save',user)
-          login.request('/api/user-start',user)
-          for _ in range(15):
-              row=login.request('/api/state',{})['users'][0]
-              if row['stats'].get('time'):
-                  break
-              time.sleep(1)
-          assert row['service']=='active' and 'used' in row['stats']
-          qr=login.request('/api/user-link',dict(user,format='links',qr=True,domain='https://example.org'))
-          assert base64.b64decode(qr['png']).startswith(b'\x89PNG')
-          qr=login.request('/api/user-link',dict(user,format='singbox',qr=True,mobile=True,domain='https://example.org'))
-          assert base64.b64decode(qr['png']).startswith(b'\x89PNG')
-          login.request('/api/user-delete',user)
-          assert not login.request('/api/state',{})['users']
-          PYUSER
-          sudo systemd-creds decrypt --name=iwan0.conf /etc/iwan-gateway/iwan0.conf - | grep -q '^username=ci$'
-          sudo systemd-creds decrypt --name=iwan0.json /etc/iwan-gateway/iwan0.json - | grep -q 'iwan_pool'
-          sudo systemd-analyze verify iwan-proxy@iwan0.service iwan-tunnel@iwan0.service
-          snapshot=$(sudo find /var/backups/iwan-gateway -name 'backup-*.enc' | head -1)
-          sudo systemctl stop iwan-panel
-          printf 'RESTORE\n' | sudo /usr/local/sbin/iwan-ops restore "$snapshot"
-          sudo test ! -e /etc/iwan-gateway/iwan0.conf
-          sudo systemctl start iwan-panel
-          sudo /usr/local/sbin/iwan-ops status
-          printf 'REMOVE\n' | sudo /usr/local/sbin/iwan-ops uninstall
-          sudo test -f /etc/iwan-gateway/admin.key
-          sudo test ! -e /usr/local/lib/iwan-gateway/panel.py
-      - name: Package gateway without credentials or third party executables
-        run: tar czf "$RUNNER_TEMP/iwan-linux-gateway.tar.gz" engine README.md *.py *.sh panel.html iwan-*.service iwan-*.timer
-      - uses: actions/upload-artifact@v6
-        with:
-          name: linux-gateway
-          path: |
-            ${{ runner.temp }}/iwan-linux-gateway.tar.gz
-            ${{ runner.temp }}/iwan-install.sh
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17228245684" | jq -e --arg sha "$SOURCE" --arg digest "sha256:$HASH" '.workflow_run.id == 50298724366 and .workflow_run.head_sha == $sha and .digest == $digest and (.expired | not)' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17228245684/zip" > ci.zip
+          printf '%s  ci.zip\n' "$HASH" | sha256sum --check --strict
+          mkdir release
+          unzip -j ci.zip iwan-install.sh iwan-linux-gateway.tar.gz -d release
+          cd release
+          bash -n iwan-install.sh
+          tar -tzf iwan-linux-gateway.tar.gz > "$RUNNER_TEMP/source-files.txt"
+          grep -Fx 'apps/linux/engine/group.go' "$RUNNER_TEMP/source-files.txt"
+          grep -Fx 'core/scheduler/pool.go' "$RUNNER_TEMP/source-files.txt"
+          printf '%s\n' "$SOURCE" > SOURCE_COMMIT
+          sha256sum iwan-install.sh iwan-linux-gateway.tar.gz SOURCE_COMMIT > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          zip iwan-gateway.zip iwan-install.sh iwan-linux-gateway.tar.gz SOURCE_COMMIT SHA256SUMS
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          ## Linux 网关 v0.4.0
+
+          修复单向 UDP 的出口故障误判、延迟样本长期不更新、会话列表过大影响计量等问题。更新面板任务、自启、诊断、配置持久化、备份和升级检查。安装包含从对应源码构建的 amd64 和 arm64 调度核心。
+
+          下载 `iwan-gateway.zip` 并解压，运行 `sha256sum -c SHA256SUMS`。部署前可运行 `bash iwan-install.sh --check`。新机使用 `sudo bash iwan-install.sh`。升级前离线备份配置、密钥和规则集，保持面板运行，再执行 `sudo bash iwan-install.sh --upgrade`。在维护窗口重启相关代理和用户服务以载入新版。
+
+          源码提交为 `395321aec3c8108e2ffb3484cdb3fe174b361a9b`。[Linux CI](https://github.com/zhongyizhu11-jpg/Bnk/actions/runs/50298724366) 通过 73 项测试、Chromium 检查、回环转发、systemd 安装升级和备份恢复。[调度测试](https://github.com/zhongyizhu11-jpg/Bnk/actions/runs/50298786136) 和 [共享核心检查](https://github.com/zhongyizhu11-jpg/Bnk/actions/runs/50298767712) 通过。
+
+          真实派网、手机真机换网、DNS/IPv6 防泄漏、断电和异机恢复仍待现场验收。本次发布范围为 Linux 网关。
+          NOTES
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SOURCE" --draft --title 'iWAN Linux 网关 v0.4.0 · 调度与可靠性更新' --notes-file "$RUNNER_TEMP/notes.md" ./*
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets,isDraft,isPrerelease,targetCommitish | jq -e --arg sha "$SOURCE" '.isDraft and (.isPrerelease | not) and .targetCommitish == $sha and ([.assets[].name] | sort) == (["SHA256SUMS","SOURCE_COMMIT","iwan-gateway.zip","iwan-install.sh","iwan-linux-gateway.tar.gz"] | sort)'
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,isDraft | jq -e 'select(.isDraft) | .url'

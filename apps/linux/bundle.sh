@@ -4,7 +4,13 @@ set -euo pipefail
 cd "$(dirname "$0")"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-tar -czf "$tmp/app.tgz" gateway.py relay.py landing.py policytools.py ops.py iwan-user@.service iwan-maintenance.service iwan-maintenance.timer iwan-alerts.service iwan-alerts.timer subscriptions.py panel.py panel.html login.py install.sh install-panel.sh oneclick.sh iwan-panel.service iwan-tunnel@.service iwan-proxy@.service
+# Build both architectures from this checkout, keeping binaries out of the source tree.
+for arch in amd64 arm64; do
+  (cd engine && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -mod=readonly -trimpath -buildvcs=false \
+    -tags with_clash_api,with_quic,with_wireguard,with_utls -ldflags '-s -w' -o "$tmp/iwan-engine-$arch" .)
+done
+(cd "$tmp" && sha256sum iwan-engine-amd64 iwan-engine-arm64 > engine.sha256)
+tar -czf "$tmp/app.tgz" gateway.py relay.py landing.py policytools.py ops.py iwan-user@.service iwan-maintenance.service iwan-maintenance.timer iwan-alerts.service iwan-alerts.timer subscriptions.py adminops.py panel.py panel.html login.py install.sh install-panel.sh oneclick.sh iwan-panel.service iwan-tunnel@.service iwan-proxy@.service -C "$tmp" iwan-engine-amd64 iwan-engine-arm64 engine.sha256
 cat <<'BOOT'
 #!/usr/bin/env bash
 set -euo pipefail

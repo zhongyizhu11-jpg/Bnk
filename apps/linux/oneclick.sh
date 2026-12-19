@@ -13,14 +13,9 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 fetch(){ curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 150 "$1" -o "$2"; }
 stage_engine(){
-  local base='https://raw.githubusercontent.com/zhongyizhu11-jpg/Bnk/95d828ebe16baae15a793f437a9f89a366daedde/dist/engine'
-  local hash
-  case "$arch" in
-    amd64) hash=2073c1ccea1ff4cb2f56d801b7d831318ca2e87af8c00a862090f2eb44bd4a94 ;;
-    arm64) hash=0e24cda75b63b6f8c827ccd35aa3ce259e923d5285741e9196b49b4b12a85a27 ;;
-  esac
-  fetch "$base/iwan-engine-$arch" "$tmp/engine"
-  echo "$hash  $tmp/engine" | sha256sum -c -
+  [[ -f engine.sha256 ]] || fail "请用 bash bundle.sh 生成含调度核心的安装包"
+  sha256sum --strict -c engine.sha256
+  install -m 755 "iwan-engine-$arch" "$tmp/engine"
 }
 install_engine(){
   local app=/usr/local/lib/iwan-gateway
@@ -41,7 +36,7 @@ if [[ $mode == --upgrade ]]; then
   stage_engine
   backup="$tmp/backup"
   mkdir "$backup"
-  files=(iwan-engine panel.py subscriptions.py panel.html relay.py landing.py policytools.py ops.py gateway.py login.py)
+  files=(iwan-engine adminops.py panel.py subscriptions.py panel.html relay.py landing.py policytools.py ops.py gateway.py login.py)
   for f in "${files[@]}"; do if [[ -f "$app/$f" ]]; then cp -p "$app/$f" "$backup/"; fi; done
   units=(iwan-proxy@.service iwan-maintenance.service iwan-maintenance.timer iwan-alerts.service iwan-alerts.timer iwan-user@.service iwan-panel.service)
   for f in "${units[@]}"; do
@@ -68,12 +63,19 @@ if [[ $mode == --upgrade ]]; then
     systemctl daemon-reload
     systemctl start iwan-panel
   }
-  trap 'rollback; rm -rf "$tmp"' EXIT
+  on_upgrade_failure(){
+    trap - EXIT
+    rollback
+    /usr/bin/python3 -IB -c 'import sys; sys.path.insert(0,"/usr/local/lib/iwan-gateway"); import login; login.state()' || fail "回滚后面板未恢复，请检查服务，备份仍在 $tmp"
+    rm -rf "$tmp"
+    exit 1
+  }
+  trap on_upgrade_failure EXIT
   systemctl stop iwan-panel
   install_engine
   bash install-panel.sh
   systemctl start iwan-panel
-  /usr/bin/python3 -IB -c 'import sys; sys.path.insert(0,"/usr/local/lib/iwan-gateway"); import login; login.state()'
+  /usr/bin/python3 -IB -c 'import sys; sys.path.insert(0,"/usr/local/lib/iwan-gateway"); import adminops; adminops.upgrade_check()'
   trap 'rm -rf "$tmp"' EXIT
   echo "面板升级完成。原线路未重启，请刷新管理页面。如从 Beta 3 或更早版本升级，请在维护窗口重启旧用户入口以停用旧版自动测速，并更新客户端订阅。"
   exit 0

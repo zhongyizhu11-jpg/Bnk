@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Linux iWAN gateway. No secrets on command line or in Stash except the SS key."""
 import argparse
+import contextlib
+import fcntl
 import getpass
 import hashlib
 import ipaddress
@@ -122,10 +124,39 @@ def read(path):
     return credential(path.name,raw,False) if protected(path) else raw
 
 
+@contextlib.contextmanager
+def config_lock(root):
+    # Lock the directory itself so backups never include a lock file.
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def sync_dir(root):
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def durable_replace(path, text):
+    with tempfile.TemporaryDirectory(dir=path.parent) as directory:
+        temp = Path(directory) / 'value'
+        save(temp, text)
+        os.replace(temp, path)
+        sync_dir(path.parent)
+
+
 def save(file, text):
     with file.open('x',encoding='utf-8') as f:
         os.fchmod(f.fileno(),0o600)
         f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
 
 
 def generate(target, public, listen, lines, binary):
@@ -164,7 +195,7 @@ def line_engine(default,path):
 
 def check_config(binary,path):
     result=subprocess.run([binary,'check','-c',path],capture_output=True,timeout=20)
-    require(result.returncode==0, 'sing-box 配置校验失败，请检查版本及接口')
+    require(result.returncode==0, f'sing-box 配置校验失败，退出码 {result.returncode}')
 
 
 def extract(archive, dst, arch):
@@ -208,7 +239,7 @@ def serve(name, binary):
     try:
         while not stopped:
             if child and child.poll() is not None:
-                raise RuntimeError('代理核心已退出')
+                raise RuntimeError(f'代理核心已退出，退出码 {child.returncode}')
             if ready(name):
                 if child is None:
                     child=subprocess.Popen([binary,'run','-c',config],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)

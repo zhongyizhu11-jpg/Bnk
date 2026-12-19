@@ -38,6 +38,11 @@ const (
 	Adaptive
 )
 
+// UsesLatency reports whether passive response samples affect selection.
+func (m Mode) UsesLatency() bool {
+	return m == LowestLatency || m == LeastResponse || m == EWMA || m == Quality || m == Adaptive
+}
+
 type Flow struct {
 	Source, Destination netip.AddrPort
 	Network             string
@@ -190,6 +195,11 @@ func hash(a, b string) uint64 {
 	return x ^ (x >> 31)
 }
 func (p *Pool) cost(n *node) float64 {
+	// A missing response is not a zero-millisecond measurement. Reserve can
+	// still explicitly sample this path, and it remains eligible as fallback.
+	if p.policy.Mode.UsesLatency() && !n.measured {
+		return math.MaxFloat64
+	}
 	w := p.policy.Weights
 	switch p.policy.Mode {
 	case LeastConnections:
@@ -283,7 +293,7 @@ func (p *Pool) pick(f Flow) *node {
 	}
 	if mode == Quality || mode == Adaptive || mode == EWMA || mode == LowestLatency {
 		old := p.last
-		if old != nil && old.Healthy && p.nodes[old.ID] == old && (time.Since(p.switched) < p.policy.Cooldown || p.cost(old)-p.cost(best) <= p.policy.Margin) {
+		if old != nil && (old.measured || !best.measured) && old.Healthy && p.nodes[old.ID] == old && (time.Since(p.switched) < p.policy.Cooldown || p.cost(old)-p.cost(best) <= p.policy.Margin) {
 			return old
 		}
 		if old != best {

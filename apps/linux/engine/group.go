@@ -45,10 +45,12 @@ type group struct {
 }
 type lane struct {
 	sync.Mutex
-	mode  S.Mode
-	pool  *S.Pool
-	paths []*path
-	live  map[*flow]string
+	mode       S.Mode
+	pool       *S.Pool
+	paths      []*path
+	live       map[*flow]string
+	nextSample time.Time
+	cursor     int
 }
 type path struct {
 	sentBytes, receivedBytes, packetsOut, packetsIn atomic.Uint64
@@ -57,7 +59,7 @@ type path struct {
 	active                                          int
 	count, failures, observed                       int64
 	misses                                          int
-	until                                           time.Time
+	until, measuredAt, attemptedAt                   time.Time
 }
 
 func newGroup(ctx context.Context, _ adapter.Router, _ log.ContextLogger, tag string, opts options) (adapter.Outbound, error) {
@@ -180,26 +182,26 @@ func (g *group) reserve(ctx context.Context, network string, dest M.Socksaddr) (
 		return nil, S.ErrOffline
 	}
 	now := time.Now()
-	var warm string
-
-	needsSample := p.mode == S.LowestLatency || p.mode == S.LeastResponse || p.mode == S.Quality || p.mode == S.Adaptive || p.mode == S.EWMA
-	for _, x := range p.paths {
-		if needsSample && (x.observed == 0 || x.misses >= 2) && x.active == 0 && warm == "" && !now.Before(x.until) {
-			warm = x.sample.ID
-		}
-	}
 	if err := p.refresh("", now); err != nil {
 		return nil, err
+	}
+	candidate := p.sampleCandidate(now)
+	var warm string
+	if candidate != nil {
+		warm = candidate.sample.ID
 	}
 	name, release, err := p.pool.Reserve(key, warm)
 	if err != nil {
 		return nil, err
 	}
-	for _, x := range p.paths {
+	for i, x := range p.paths {
 		if name == x.sample.ID {
+			if x == candidate {
+				p.recordAttempt(i, now)
+			}
 			x.active++
 			x.count++
-			f := &flow{l: p, x: x, release: release, start: now, timeout: time.Duration(g.opts.ResponseTimeout) * time.Second}
+			f := &flow{udp: network == "udp", l: p, x: x, release: release, start: now, timeout: time.Duration(g.opts.ResponseTimeout) * time.Second}
 			digest := sha256.Sum256([]byte(network + "|" + md.Source.Addr.Unmap().String() + "|" + fmt.Sprint(md.Source.Port) + "|" + fmt.Sprint(md.Destination.Port)))
 			p.live[f] = hex.EncodeToString(digest[:16])
 			return f, nil
@@ -207,6 +209,38 @@ func (g *group) reserve(ctx context.Context, network string, dest M.Socksaddr) (
 	}
 	release()
 	return nil, S.ErrOffline
+}
+
+const (
+	sampleTTL      = 2 * time.Minute
+	sampleInterval = 10 * time.Second
+)
+
+// Caller holds the lane lock. Only new user flows can refresh idle paths.
+func (p *lane) sampleCandidate(now time.Time) *path {
+	if !p.mode.UsesLatency() || now.Before(p.nextSample) {
+		return nil
+	}
+	for i := range p.paths {
+		x := p.paths[(p.cursor+i)%len(p.paths)]
+		if x.active != 0 || now.Before(x.until) || now.Sub(x.attemptedAt) < sampleInterval {
+			continue
+		}
+		if x.observed == 0 || x.misses >= 2 || now.Sub(x.measuredAt) >= sampleTTL {
+			return x
+		}
+	}
+	return nil
+}
+
+func (p *lane) recordAttempt(i int, now time.Time) {
+	x := p.paths[i]
+	// Allow one initial warmup per path without delaying the other paths.
+	if x.observed != 0 || !x.attemptedAt.IsZero() || x.misses != 0 {
+		p.nextSample = now.Add(sampleInterval)
+	}
+	x.attemptedAt = now
+	p.cursor = (i + 1) % len(p.paths)
 }
 
 func (p *lane) refresh(measured string, now time.Time) error {
@@ -221,6 +255,7 @@ func (p *lane) refresh(measured string, now time.Time) error {
 }
 
 type flow struct {
+	udp             bool
 	timeout         time.Duration
 	timer           *time.Timer
 	unanswered      bool
@@ -243,7 +278,8 @@ func (f *flow) wrote(n int, packet bool) {
 	if packet {
 		f.x.packetsOut.Add(1)
 	}
-	if f.timeout == 0 || f.received.Load() > 0 {
+	// A connected UDP socket also uses the stream wrapper.
+	if f.udp || f.timeout == 0 || f.received.Load() > 0 {
 		return
 	}
 	f.l.Lock()
@@ -296,6 +332,7 @@ func (f *flow) read(n int) {
 			s.Jitter = .8*s.Jitter + .2*math.Abs(elapsed-s.Response)
 		}
 		x.observed++
+		x.measuredAt = time.Now()
 		s.Response = elapsed
 		// Delay after the first request byte is a passive indication of responsiveness.
 		// Response also includes connection establishment.
@@ -306,7 +343,7 @@ func (f *flow) read(n int) {
 		x.misses = 0
 		x.until = time.Time{}
 		s.LossPercent *= .8
-		f.l.refresh(s.ID, time.Now())
+		f.l.refresh(s.ID, x.measuredAt)
 	})
 }
 func (f *flow) finish(failed bool) {
@@ -325,8 +362,12 @@ func (f *flow) finish(failed bool) {
 		if n > 0 {
 			rate := float64(n) * 8 / math.Max(time.Since(f.start).Seconds(), .001) / 1e6
 			x.sample.Mbps = .8*x.sample.Mbps + .2*rate
-		} else if failed || f.sent.Load() > 0 {
+		} else if failed || (!f.udp && f.sent.Load() > 0) {
 			f.miss()
+		} else if !f.udp && x.observed == 0 && x.attemptedAt == f.start {
+			// A TCP readiness connection closed before sending any payload.
+			// Keep the initial warmup available for the first real request.
+			x.attemptedAt = time.Time{}
 		}
 	})
 }
@@ -361,11 +402,20 @@ type stream struct {
 	f *flow
 }
 
-func (c *stream) Read(b []byte) (int, error) { n, e := c.Conn.Read(b); c.f.read(n); return n, e }
+func (c *stream) Read(b []byte) (int, error) {
+	n, e := c.Conn.Read(b)
+	if n > 0 && c.f.udp {
+		c.f.x.packetsIn.Add(1)
+	}
+	c.f.read(n)
+	return n, e
+}
 func (c *stream) Write(b []byte) (int, error) {
-	c.f.sent.CompareAndSwap(0, time.Since(c.f.start).Nanoseconds()+1)
+	if len(b) > 0 {
+		c.f.sent.CompareAndSwap(0, time.Since(c.f.start).Nanoseconds()+1)
+	}
 	n, e := c.Conn.Write(b)
-	c.f.wrote(n, false)
+	c.f.wrote(n, c.f.udp)
 	return n, e
 }
 func (c *stream) Close() error { c.f.finish(false); return c.Conn.Close() }

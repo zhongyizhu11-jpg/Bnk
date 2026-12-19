@@ -119,7 +119,7 @@ def first_line():
 
 
 def enable():
-    subprocess.run(['systemctl','enable','iwan-tunnel@iwan0.service','iwan-proxy@iwan0.service'],check=True)
+    request('/api/autostart',dict(name=NAME,enabled=True))
 
 
 def run():
