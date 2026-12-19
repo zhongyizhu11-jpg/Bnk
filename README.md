@@ -1,6 +1,8 @@
 # iWAN 网关与移动客户端
 
-[当前 Linux 安装包](https://github.com/zhongyizhu11-jpg/Bnk/tree/gateway-install/dist/linux) · [验证记录与面板截图](docs/gateway/README.md) · [历史测试包](https://github.com/zhongyizhu11-jpg/Bnk/releases/tag/linux-v0.4.0-beta.6) · [Linux 管理手册](apps/linux/README.md) · [Android ARM64 和 x86_64](apps/android/README.md) · [iOS 本地签名](Signing/README.md)
+[最新 Linux 安装包](https://github.com/zhongyizhu11-jpg/Bnk/releases/latest) · [直接下载 v0.4.1 一键安装脚本](https://github.com/zhongyizhu11-jpg/Bnk/releases/download/linux-v0.4.1/iwan-install.sh) · [验证记录与面板截图](docs/gateway/README.md) · [历史测试包](https://github.com/zhongyizhu11-jpg/Bnk/releases/tag/linux-v0.4.0-beta.6) · [Linux 管理手册](apps/linux/README.md) · [Android ARM64 和 x86_64](apps/android/README.md) · [iOS 本地签名](Signing/README.md)
+
+Linux 部署请从 Release 下载 `iwan-gateway.zip`，解压并校验后执行 `sudo bash iwan-install.sh`。源码入口在 [`apps/linux/oneclick.sh`](apps/linux/oneclick.sh)，独立安装脚本由构建生成。
 
 手机通过加密代理连接自有 Linux VPS，VPS 运行派网授权客户端。手机只保存网关的代理配置，派网账号留在 VPS。可给不同用户单独发放订阅。
 
