@@ -4,6 +4,19 @@
 
 ## Linux VPS 一键安装
 
+### 一键开通公网 HTTPS 后台
+
+先放行 TCP `80` 和 `8443`。把 `你的VPS公网IP` 换成实际地址，在 VPS 上执行：
+
+```bash
+curl -fsSLo bnk-public.sh https://raw.githubusercontent.com/zhongyizhu11-jpg/Bnk/main/install-public.sh && bash bnk-public.sh 你的VPS公网IP
+```
+
+安装完成后，用 Safari 打开终端显示的后台地址，输入下一行的管理密钥，点「添加线路」。
+
+<details>
+<summary>仅本机安装、升级与排障</summary>
+
 **首次安装**时，把下面整段一次复制到 VPS 的 SSH 终端执行。命令先检查 APT 依赖，再下载并校验 v0.4.1 安装脚本。确认面板可访问后才打印成功和登录步骤。
 
 ```bash
@@ -12,21 +25,13 @@ curl -fsSLo bnk-install.sh https://raw.githubusercontent.com/zhongyizhu11-jpg/Bn
 
 如果看到 `Unmet dependencies`，先运行 `sudo apt-get -s --fix-broken --no-remove install` 查看修复计划。确认后去掉 `-s` 执行，修复成功后再重贴安装命令。`--no-remove` 会在需要卸载现有包时退出。`root` 可省略 `sudo`。已有网关时，先备份配置、密钥和规则集并保持面板运行，再将上面命令最后的 `bash bnk-install.sh` 改为 `bash bnk-install.sh --upgrade`。脚本源码见 [`apps/linux/oneclick.sh`](apps/linux/oneclick.sh)。
 
-### 一键开通公网 HTTPS 后台
-
-在 VPS 执行下面这一行，把 `216.235.241.122` 换成实际公网 IPv4。云安全组和主机防火墙需放行 TCP `80` 和 `8443`。TCP `80` 用于证书验证和续期，后台通过 HTTPS `8443` 访问。
-
-```bash
-curl -fsSLo bnk-public.sh https://raw.githubusercontent.com/zhongyizhu11-jpg/Bnk/main/install-public.sh && bash bnk-public.sh 216.235.241.122
-```
-
-已有运行中的 Bnk 时，脚本只配置公网入口。确认 HTTPS 可用和 API 要求鉴权后，交互式 SSH 终端会打印 Safari 地址，下一行区域显示管理密钥。非交互执行时只显示密钥查看命令。分享截图前请遮住密钥。管理端口 `18770` 仍只监听 VPS 本机。需要双重验证时，在 VPS 上用 `sudo iwan-ops otp` 启用动态码。
-
-### 安装后登录面板
+### 通过 SSH 转发登录
 
 1. 在 VPS 上执行 `sudo cat /etc/iwan-gateway/admin.key` 查看面板管理密钥。
 2. 在电脑终端运行 `ssh -N -L 127.0.0.1:18770:127.0.0.1:18770 用户名@VPS公网IP`。手机可在 SSH 客户端设置本地转发，手机本地端口 `18770` 转到 VPS 的 `127.0.0.1:18770`。
 3. 保持转发连接，用同一台电脑或手机的浏览器打开 `http://127.0.0.1:18770`，输入管理密钥。登录后点「添加线路」，导入服务商提供的 `iwan.conf`，或填写完整线路参数。管理端口 `18770` 只通过 SSH 转发访问。
+
+</details>
 
 手机通过加密代理连接自有 Linux VPS，VPS 运行派网授权客户端。手机只保存网关的代理配置，派网账号留在 VPS。可给不同用户单独发放订阅。
 
