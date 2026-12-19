@@ -13,7 +13,7 @@ jobs:
       - name: Check installer, local TLS and anonymous API rejection
         shell: bash
         run: |
-          curl -fsSLo install-public.sh https://raw.githubusercontent.com/zhongyizhu11-jpg/Bnk/e544aa80500697902a6cc37bce59c1aee490ee74/install-public.sh
+          curl -fsSLo install-public.sh https://raw.githubusercontent.com/zhongyizhu11-jpg/Bnk/f1f38574b0df263845ffbbce6b6bd76ee9efc606/install-public.sh
           bash -n install-public.sh
           sudo bash install.sh
           ip=8.8.8.8
@@ -25,7 +25,8 @@ jobs:
           openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=Bnk CI only' -addext 'subjectAltName=IP:8.8.8.8' -keyout "$RUNNER_TEMP/cert.key" -out "$RUNNER_TEMP/cert.pem" 2>/dev/null
           sudo install -m 0600 "$RUNNER_TEMP/cert.key" "$cert/privkey.pem"
           sudo install -m 0644 "$RUNNER_TEMP/cert.pem" "$cert/fullchain.pem"
-          sudo env CURL_CA_BUNDLE="$RUNNER_TEMP/cert.pem" bash install-public.sh "$ip"
+          sudo env SSH_CONNECTION="192.0.2.10 55555 $ip 22" CURL_CA_BUNDLE="$RUNNER_TEMP/cert.pem" bash install-public.sh | tee "$RUNNER_TEMP/bnk.log"
+          grep -F "Safari 后台地址：https://$ip:8443/" "$RUNNER_TEMP/bnk.log"
           systemctl is-active --quiet bnk-public-renew.timer
           test "$(curl -sS --noproxy '*' --connect-to "$ip:8443:127.0.0.1:8443" --cacert "$RUNNER_TEMP/cert.pem" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{}' "https://$ip:8443/api/state")" = 401
           auth=$(mktemp)
