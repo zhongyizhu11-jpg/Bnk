@@ -20,7 +20,7 @@ curl -fsSLo bnk-install.sh https://raw.githubusercontent.com/zhongyizhu11-jpg/Bn
 curl -fsSLo bnk-public.sh https://raw.githubusercontent.com/zhongyizhu11-jpg/Bnk/main/install-public.sh && bash bnk-public.sh 216.235.241.122
 ```
 
-已有运行中的 Bnk 时，脚本只配置公网入口。确认 HTTPS 可用和 API 要求鉴权后，终端会打印 Safari 地址及密钥查看方法。管理端口 `18770` 仍只监听 VPS 本机。需要双重验证时，在 VPS 上用 `sudo iwan-ops otp` 启用动态码。
+已有运行中的 Bnk 时，脚本只配置公网入口。确认 HTTPS 可用和 API 要求鉴权后，交互式 SSH 终端会打印 Safari 地址，下一行区域显示管理密钥。非交互执行时只显示密钥查看命令。分享截图前请遮住密钥。管理端口 `18770` 仍只监听 VPS 本机。需要双重验证时，在 VPS 上用 `sudo iwan-ops otp` 启用动态码。
 
 ### 安装后登录面板
 
