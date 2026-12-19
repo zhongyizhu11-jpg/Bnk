@@ -13,6 +13,7 @@ jobs:
       - name: Check installer, local TLS and anonymous API rejection
         shell: bash
         run: |
+          curl -fsSLo install-public.sh https://raw.githubusercontent.com/zhongyizhu11-jpg/Bnk/e544aa80500697902a6cc37bce59c1aee490ee74/install-public.sh
           bash -n install-public.sh
           sudo bash install.sh
           ip=8.8.8.8
@@ -27,4 +28,8 @@ jobs:
           sudo env CURL_CA_BUNDLE="$RUNNER_TEMP/cert.pem" bash install-public.sh "$ip"
           systemctl is-active --quiet bnk-public-renew.timer
           test "$(curl -sS --noproxy '*' --connect-to "$ip:8443:127.0.0.1:8443" --cacert "$RUNNER_TEMP/cert.pem" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{}' "https://$ip:8443/api/state")" = 401
+          auth=$(mktemp)
+          trap 'rm -f "$auth"' EXIT
+          printf 'Authorization: Bearer %s\n' "$(sudo cat /etc/iwan-gateway/admin.key)" > "$auth"
+          curl -fsS --noproxy '*' --connect-to "$ip:8443:127.0.0.1:8443" --cacert "$RUNNER_TEMP/cert.pem" -H "@$auth" -H 'Content-Type: application/json' -d '{}' "https://$ip:8443/api/state" | jq -e '.lines == []'
           echo 'Local HTTPS and API authentication check passed. Live ACME issuance was not exercised.'
