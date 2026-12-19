@@ -592,9 +592,9 @@ aside .logo svg{width:28px;height:28px}
 <div class="grid"><h3 class="sub">核对服务商提供的线路参数</h3>
 <label>隧道接口<input name="name" pattern="iwan[0-9]{1,4}" required></label>
 <label>服务器 IP<input name="server" required></label>
-<label>派网 UDP 端口<input name="port" type="number" min="1" max="65535" required></label>
+<label>派网拨号端口（UDP）<input name="port" type="number" min="1" max="65535" required></label>
 <label>路径标签 srlinks<input name="srlinks" type="number" min="1" max="65535" required></label>
-</div><small>没有配置文件时，可手动填写。路径标签由服务商提供。</small></fieldset>
+</div><small>这里填写服务商提供的派网拨号 IP、UDP 端口和路径标签。UDP 是 VPS 拨号使用的协议。线路接通后，网关可按线路和出口能力转发 TCP 与 UDP。</small></fieldset>
 <fieldset id="step2"><div class="grid"><h3 class="sub">派网账号</h3>
 <label>隧道用户名<input name="username" autocomplete="off"></label>
 <label>隧道密码<input type="password" name="password" autocomplete="new-password"></label>
