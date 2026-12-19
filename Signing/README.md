@@ -35,3 +35,5 @@ python3 Signing/resign.py iWAN-9c41262-unsigned.ipa --profiles "$HOME/iwan-profi
 仅显示“已签名”或签名证书名称，无法确认描述文件是否授权了项目所需的共享容器。检查主应用及扩展的 App Group 与重写后的 `AppGroupIdentifier` 是否一致。主应用和 Packet Tunnel 扩展需要各自匹配标识和能力的描述文件。请使用本说明里的开发签名流程或团队的正常 Apple 分发流程。
 
 如果点开就退回桌面，请在 iPhone 的「设置 → 隐私与安全性 → 分析与改进 → 分析数据」找同一时间的 `iWAN` 或 `SFI` 的 `.ips`，提供 iOS 版本、`Exception Type`、`Termination Reason` 和崩溃线程开头几帧。也可以使用 Xcode 的 Devices and Simulators 查看设备日志。发布记录只包含未签名构建与静态结构检查，真机启动需设备验证。
+
+新版 IPA 下载后，先在包目录运行 `shasum -a 256 -c SHA256SUMS`。对 `iWAN-unsigned.ipa` 运行 `python3 Signing/resign.py iWAN-unsigned.ipa --check --sha256 <可信发布清单中的IPA摘要>` 可复核包内目标。正式本地签名也要传同一个 `--sha256`，并添加前述签名参数。主应用会在启动前检查共享容器，VPN 扩展也会单独检查自身权限。应用显示签名错误时，需要修正实际的描述文件和签名权限。
