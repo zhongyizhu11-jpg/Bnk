@@ -4,20 +4,42 @@
 
 ## Linux VPS 一键安装
 
-首次安装时，在 VPS 的 SSH 终端复制执行下面这条命令。它会下载脚本、校验 SHA-256 并安装网关和本机管理面板。线路稍后配置。
+**首次安装**时，把下面整段一次复制到 VPS 的 SSH 终端执行。命令先检查 APT 依赖，再下载并校验 v0.4.1 安装脚本。确认面板可访问后才打印成功和登录步骤。
 
 ```bash
-(mkdir -p "$HOME/bnk-v0.4.1" && cd "$HOME/bnk-v0.4.1" && curl -fsSL --retry 3 https://github.com/zhongyizhu11-jpg/Bnk/releases/download/linux-v0.4.1/iwan-install.sh -o iwan-install.sh && curl -fsSL --retry 3 https://github.com/zhongyizhu11-jpg/Bnk/releases/download/linux-v0.4.1/SHA256SUMS -o SHA256SUMS && grep -E '^[0-9a-fA-F]{64}  iwan-install\.sh$' SHA256SUMS | sha256sum -c - && if [ "$(id -u)" -eq 0 ]; then bash iwan-install.sh --no-login; else sudo bash iwan-install.sh --no-login; fi)
+bash <<'BNK_INSTALL'
+set -euo pipefail
+run=()
+if [ "$(id -u)" -ne 0 ]; then run=(sudo); fi
+if ! "${run[@]}" apt-get check; then
+  printf '%s\n' 'APT 依赖检查失败，Bnk 尚未安装。先预览修复：sudo apt-get -s --fix-broken --no-remove install' >&2
+  exit 1
+fi
+command -v curl >/dev/null || { echo '缺少 curl，请先安装 curl。' >&2; exit 1; }
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cd "$work"
+curl -fsSL --retry 3 https://github.com/zhongyizhu11-jpg/Bnk/releases/download/linux-v0.4.1/iwan-install.sh -o iwan-install.sh
+printf '%s  %s\n' '1f478ca1e95beeacb4012067dad3a5c9ba8842c400f78b165373b9cee2b36391' iwan-install.sh | sha256sum -c -
+if ! "${run[@]}" bash iwan-install.sh --no-login; then
+  echo '安装未完成，请查看上方第一条错误。' >&2
+  exit 1
+fi
+if ! systemctl is-active --quiet iwan-panel || ! curl -fsS --retry 4 --retry-connrefused --max-time 5 http://127.0.0.1:18770/ -o /dev/null || ! "${run[@]}" test -s /etc/iwan-gateway/admin.key; then
+  echo '面板尚未就绪，请在 VPS 执行：systemctl status iwan-panel --no-pager' >&2
+  exit 1
+fi
+printf '\n%s\n' 'Bnk 安装完成，管理面板已就绪。' '在 VPS 查看登录密钥：sudo cat /etc/iwan-gateway/admin.key（root 可省略 sudo）' '在电脑终端开启转发：ssh -N -L 127.0.0.1:18770:127.0.0.1:18770 用户名@VPS公网IP' '在手机 SSH 客户端配置本地端口转发：本地 18770 → VPS 127.0.0.1:18770' '保持 SSH 转发，在同一设备打开 http://127.0.0.1:18770，输入管理密钥后点「添加线路」。'
+BNK_INSTALL
 ```
 
-已有网关时，先备份配置、密钥和规则集并保持面板运行，再将命令中两处 `--no-login` 改成 `--upgrade`。脚本源码见 [`apps/linux/oneclick.sh`](apps/linux/oneclick.sh)。
+如果看到 `Unmet dependencies`，先运行 `sudo apt-get -s --fix-broken --no-remove install` 查看修复计划。确认后去掉 `-s` 执行，修复成功后再重贴安装命令。`--no-remove` 会在需要卸载现有包时退出。`root` 可省略 `sudo`。已有网关时，先备份配置、密钥和规则集并保持面板运行，再将上面命令中的 `--no-login` 改成 `--upgrade`。脚本源码见 [`apps/linux/oneclick.sh`](apps/linux/oneclick.sh)。
 
-### 安装失败或完成后怎么做
+### 安装后登录面板
 
-如果看到 `Unmet dependencies`，安装停在系统依赖阶段。先在 VPS 运行 `sudo apt-get -s --fix-broken --no-remove install` 预览修复。确认计划后去掉 `-s` 重跑，再回到安装目录重试。`--no-remove` 会在需要卸载现有包时退出。若仍报错，保留输出以核对冲突包和软件源。
-
-安装成功后，在 VPS 运行 `systemctl is-active iwan-panel`，应显示 `active`。面板登录密钥在 VPS 本机通过 `sudo cat /etc/iwan-gateway/admin.key` 查看。用支持本地端口转发的 SSH 客户端将本机 `18770` 转到 VPS 的 `127.0.0.1:18770`。电脑端示例为 `ssh -N -L 127.0.0.1:18770:127.0.0.1:18770 用户名@VPS地址`。保持转发连接，在同一台设备打开 `http://127.0.0.1:18770` 登录并添加线路。
-
+1. 在 VPS 上执行 `sudo cat /etc/iwan-gateway/admin.key` 查看面板管理密钥。
+2. 在电脑终端运行 `ssh -N -L 127.0.0.1:18770:127.0.0.1:18770 用户名@VPS公网IP`。手机可在 SSH 客户端设置本地转发，手机本地端口 `18770` 转到 VPS 的 `127.0.0.1:18770`。
+3. 保持转发连接，用同一台电脑或手机的浏览器打开 `http://127.0.0.1:18770`，输入管理密钥。登录后点「添加线路」，导入服务商提供的 `iwan.conf`，或填写完整线路参数。管理端口 `18770` 只通过 SSH 转发访问。
 
 手机通过加密代理连接自有 Linux VPS，VPS 运行派网授权客户端。手机只保存网关的代理配置，派网账号留在 VPS。可给不同用户单独发放订阅。
 
