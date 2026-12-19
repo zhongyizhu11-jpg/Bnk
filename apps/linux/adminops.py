@@ -1,12 +1,21 @@
 """Bounded administrative jobs, service snapshots and safe operator messages."""
 import concurrent.futures
+from contextlib import closing
+import ipaddress
 import json
 from pathlib import Path
 import re
-import socket
+import sqlite3
+import struct
 import subprocess
 import threading
 import time
+
+import gateway as g
+
+
+PROC = Path('/proc')
+CGROUP = Path('/sys/fs/cgroup')
 
 
 class RecoveryError(ValueError):
@@ -38,37 +47,66 @@ def failure(exc):
 
 
 class Jobs:
-    # One writer also covers operations touching several shared pools.
-    def __init__(self):
+    # Keep full results in memory briefly. Durable receipts contain only IDs and outcomes.
+    def __init__(self, path):
+        self.path = path
         self.executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
         self.lock = threading.Lock()
         self.entries = {}
+
+    def open(self):
+        db = sqlite3.connect(self.path)
+        try:
+            db.execute('CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, status TEXT NOT NULL)')
+        except sqlite3.Error:
+            db.close()
+            raise
+        return db
 
     def request(self, key, submit=None):
         if not re.fullmatch('[a-f0-9]{32}', key):
             raise ValueError('操作编号无效')
         with self.lock:
             now = time.monotonic()
-            self.entries = {k:v for k,v in self.entries.items()
+            self.entries = {k: v for k, v in self.entries.items()
                             if not v.done() or now-v.result()[0] < 600}
             if key not in self.entries:
+                try:
+                    with closing(self.open()) as db, db:
+                        receipt = db.execute('SELECT status FROM jobs WHERE id = ?', (key,)).fetchone()
+                        if receipt is None and submit is not None:
+                            if len(self.entries) >= 256 or sum(not v.done() for v in self.entries.values()) >= 16:
+                                raise ValueError('操作队列已满')
+                            change = db.execute('INSERT OR IGNORE INTO jobs VALUES (?, ?)', (key, 'pending'))
+                            if not change.rowcount:
+                                receipt = db.execute('SELECT status FROM jobs WHERE id = ?', (key,)).fetchone()
+                except sqlite3.Error as exc:
+                    raise OSError('操作记录不可用') from exc
+                if receipt is not None:
+                    outcome, = receipt
+                    if outcome == 'pending':
+                        return dict(job=key, status='interrupted')
+                    return dict(job=key, status='archived', outcome=outcome)
                 if submit is None:
                     return dict(job=key, status='unknown')
-                if len(self.entries)>=256 or sum(not v.done() for v in self.entries.values())>=16:
-                    raise ValueError('操作队列已满')
-                self.entries[key] = self.executor.submit(self.run, submit)
-            f = self.entries[key]
-            if f.done():
-                return dict(job=key, **f.result()[1])
-            return dict(job=key, status='running' if f.running() else 'queued')
+                self.entries[key] = self.executor.submit(self.run, key, submit)
+            future = self.entries[key]
+            if future.done():
+                return dict(job=key, **future.result()[1])
+            return dict(job=key, status='running' if future.running() else 'queued')
 
-    @staticmethod
-    def run(fn):
+    def run(self, key, fn):
         try:
             result = dict(status='success', result=fn())
         except Exception as exc:
             code, message = failure(exc)
             result = dict(status='failed', code=code, error=message)
+        try:
+            with closing(self.open()) as db, db:
+                db.execute('UPDATE jobs SET status = ? WHERE id = ?', (result['status'], key))
+        except sqlite3.Error:
+            # The committed receipt still prevents replay after a storage failure.
+            pass
         return time.monotonic(), result
 
 
@@ -96,62 +134,157 @@ def boot_state(rows, name):
     return 'mixed' if all(flags) else 'unknown'
 
 
+def change_units(order, wanted, read, apply, error):
+    previous = {kind: read(kind) for kind in order}
+    if None in previous.values():
+        raise ValueError(error)
+    attempted = []
+    try:
+        for kind in order:
+            if previous[kind] != wanted:
+                attempted.append(kind)
+                if apply(kind, wanted).returncode:
+                    raise ValueError(error)
+        actual = {kind: read(kind) for kind in order}
+        if any(state != wanted for state in actual.values()):
+            raise ValueError(error)
+    except Exception:
+        restored = True
+        for kind in reversed(attempted):
+            try:
+                if apply(kind, previous[kind]).returncode:
+                    restored = False
+            except Exception:
+                restored = False
+        for kind in order:
+            try:
+                if read(kind) != previous[kind]:
+                    restored = False
+            except Exception:
+                restored = False
+        if not restored:
+            raise RecoveryError(error)
+        raise
+
+
 def set_boot(name, enabled, service):
     if type(enabled) is not bool:
         raise ValueError('自启设置无效')
-    kinds=('tunnel','proxy')
-    old={k:service(name,k,'is-enabled').stdout.strip() for k in kinds}
-    if any(v not in ('enabled','disabled') for v in old.values()):
-        raise ValueError('自启状态未知')
-    wanted='enabled' if enabled else 'disabled'
-    changes=[]
-    try:
-        for k in kinds:
-            if old[k]!=wanted:
-                changes.append(k)
-                if service(name,k,wanted[:-1]).returncode:
-                    raise ValueError('自启变更失败')
-        if any(service(name,k,'is-enabled').stdout.strip()!=wanted for k in kinds):
-            raise ValueError('自启校验失败')
-    except Exception:
-        for k in reversed(changes):
-            if service(name,k,old[k][:-1]).returncode:
-                raise RecoveryError('自启恢复失败')
-        raise
+
+    def read(kind):
+        state = service(name, kind, 'is-enabled').stdout.strip()
+        return state if state in ('enabled', 'disabled') else None
+
+    wanted = 'enabled' if enabled else 'disabled'
+    change_units(('tunnel', 'proxy'), wanted, read,
+                 lambda kind, state: service(name, kind, state[:-1]), '自启变更或校验失败')
     return dict(boot=wanted)
+
+
+def line_power(name, op, service, status):
+    def read(kind):
+        state = status(name, kind)
+        return {'active': 'start', 'inactive': 'stop', 'failed': 'stop'}.get(state)
+
+    order = ('tunnel', 'proxy') if op == 'start' else ('proxy', 'tunnel')
+    error = '服务启动或校验失败' if op == 'start' else '服务停止或校验失败'
+    change_units(order, op, read, lambda kind, state: service(name, kind, state), error)
 
 
 def verification(name, cfg):
     try:
-        record=json.loads(Path('/run/iwan-verify-'+name+'.json').read_text())
-        age=time.time()-record['time']
-        if (record['port'] in [x['listen_port'] for x in cfg['inbounds']]
-                and type(record['ok']) is bool and age>=0):
-            return dict(time=record['time'], port=record['port'], ok=record['ok'], stale=age>900)
+        record = json.loads(Path('/run/iwan-verify-'+name+'.json').read_text())
+        age = time.time()-record['time']
+        if (record['port'] in [item['listen_port'] for item in cfg['inbounds']]
+                and record['fingerprint'] == g.verification_fingerprint(cfg)
+                and type(record['ok']) is bool and age >= 0):
+            return dict(time=record['time'], port=record['port'], ok=record['ok'], stale=age > 900)
     except (OSError, KeyError, ValueError, TypeError):
         pass
     return None
 
 
-def wait_core(name, kind, cfg, status, control=None, timeout=10):
-    # Require two consecutive observations. A supervisor alone can be active
-    # indefinitely while waiting for its tunnel.
-    deadline=time.monotonic()+timeout
-    consecutive=0
-    while time.monotonic()<deadline:
+def unit_processes(name, kind):
+    unit = f'iwan-{kind}@{name}.service'
+    output = subprocess.check_output(
+        ['systemctl', 'show', '-p', 'MainPID,ControlGroup', '--', unit], text=True, timeout=2)
+    properties = dict(line.split('=', 1) for line in output.splitlines())
+    group = properties['ControlGroup']
+    main_pid = int(properties['MainPID'])
+    if main_pid <= 0 or not group.startswith('/') or Path(group).name != unit:
+        raise ValueError('核心服务未就绪')
+    relative = group.lstrip('/')
+    try:
+        members = (CGROUP / relative / 'cgroup.procs').read_text()
+    except FileNotFoundError:
+        members = (CGROUP / 'systemd' / relative / 'cgroup.procs').read_text()
+    pids = set(map(int, members.split()))
+    if main_pid not in pids:
+        raise ValueError('核心服务未就绪')
+    return pids - {main_pid}
+
+
+def tcp_listeners(process, inodes):
+    listeners = set()
+    for table, words in (('tcp', 1), ('tcp6', 4)):
         try:
-            if status(name,kind)!='active':
-                raise OSError()
-            for item in cfg['inbounds']:
-                with socket.create_connection((item['listen'],item['listen_port']),timeout=.4):
-                    pass
-            if control:
-                control()
-            consecutive+=1
-            if consecutive>=2:
-                return
+            rows = (process / 'net' / table).read_text().splitlines()[1:]
+        except FileNotFoundError:
+            continue  # IPv6 may be disabled.
+        for row in rows:
+            fields = row.split()
+            if fields[3] != '0A' or fields[9] not in inodes:
+                continue
+            address, port = fields[1].split(':')
+            packed = struct.pack('=' + 'I'*words, *(int(address[i:i+8], 16) for i in range(0, len(address), 8)))
+            listeners.add((ipaddress.ip_address(packed), int(port, 16)))
+    return listeners
+
+
+def listening_core(name, kind, expected, endpoints):
+    for pid in unit_processes(name, kind):
+        process = PROC / str(pid)
+        try:
+            # An upgrade can replace an executable while the old core is still running.
+            executable = str((process / 'exe').readlink()).removesuffix(' (deleted)')
+            if executable not in expected:
+                continue
+            sockets = set()
+            for fd in (process / 'fd').iterdir():
+                try:
+                    target = str(fd.readlink())
+                except FileNotFoundError:
+                    continue
+                if target.startswith('socket:['):
+                    sockets.add(target[8:-1])
+            if endpoints <= tcp_listeners(process, sockets):
+                return pid
+        except FileNotFoundError:
+            continue
+    return None
+
+
+def wait_core(name, kind, cfg, status, control=None, timeout=10, *, control_port=None,
+              binary='/usr/local/bin/sing-box'):
+    endpoints = {(ipaddress.ip_address(item['listen']), item['listen_port']) for item in cfg['inbounds']}
+    if control_port:
+        endpoints.add((ipaddress.ip_address('127.0.0.1'), control_port))
+    binaries = {str(Path(binary).resolve())}
+    if kind == 'proxy':
+        binaries.add(str(Path(g.ENGINE).resolve()))
+    deadline = time.monotonic() + timeout
+    previous = None
+    while time.monotonic() < deadline:
+        try:
+            pid = listening_core(name, kind, binaries, endpoints) if status(name, kind) == 'active' else None
+            if pid is not None:
+                if control:
+                    control()
+                if pid == previous:
+                    return
+            previous = pid
         except (OSError, ValueError, KeyError, subprocess.SubprocessError):
-            consecutive=0
+            previous = None
         time.sleep(.25)
     raise ValueError('核心未就绪')
 
@@ -184,7 +317,7 @@ def upgrade_check():
             if row['proxy']=='active' and row['ready']:
                 port=panel.control_port(cfg)
                 probe=(lambda:relay.control(dict(config=cfg,control=port),'GET','/version')) if port else None
-                wait_core(name,'proxy',cfg,panel.status,probe)
+                wait_core(name,'proxy',cfg,panel.status,probe,control_port=port)
         for file in g.ROOT.glob('user-*.json'):
             user=json.loads(g.read(file))
             uid=relay.identity(user['uid'])
@@ -192,4 +325,5 @@ def upgrade_check():
             g.save(path,json.dumps(user['config']))
             g.check_config(binary,path)
             if panel.status(uid,'user')=='active':
-                wait_core(uid,'user',user['config'],panel.status,lambda:relay.control(user,'GET','/version'))
+                wait_core(uid,'user',user['config'],panel.status,lambda:relay.control(user,'GET','/version'),
+                          control_port=user['control'])
