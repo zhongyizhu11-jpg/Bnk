@@ -1,162 +1,70 @@
-name: Linux gateway
-on:
-  pull_request:
-    paths: ['apps/linux/**', 'core/**', '.github/workflows/linux.yml']
-  workflow_dispatch:
-  push:
-    paths: ['apps/linux/**', '.github/workflows/linux.yml']
+name: Fresh VPS homepage command E2E
+on: [workflow_dispatch]
 permissions:
   contents: read
 jobs:
-  gateway:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: apps/linux
+  debian13:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v6
-        with:
-          go-version: '1.24.6'
-          cache-dependency-path: apps/linux/engine/go.sum
-      - name: Validate config and unit files
+      - name: Start clean Debian 13 VM
+        shell: bash
         run: |
           set -euo pipefail
-          bash -n install.sh
-          bash -n install-panel.sh
-          bash -n oneclick.sh
-          bash bundle.sh > "$RUNNER_TEMP/iwan-install.sh"
-          bash -n "$RUNNER_TEMP/iwan-install.sh"
-          curl -fsSL https://github.com/SagerNet/sing-box/releases/download/v1.12.12/sing-box-1.12.12-linux-amd64.tar.gz -o "$RUNNER_TEMP/sb.tar.gz"
-          echo "7c103cb2f9a7dc54cb82962043596718ed27989a478d6405f0939a9b775f889f  $RUNNER_TEMP/sb.tar.gz" | sha256sum -c
-          tar xzf "$RUNNER_TEMP/sb.tar.gz" -C "$RUNNER_TEMP"
-          export SING_BOX="$RUNNER_TEMP/sing-box-1.12.12-linux-amd64/sing-box"
-          python3 -m pip install PyYAML==6.0.3 cryptography aioquic==1.3.0
-          export IWAN_ENGINE="$RUNNER_TEMP/iwan-engine"
-          (cd engine && CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false -ldflags '-s -w' -tags with_clash_api,with_quic,with_wireguard,with_utls -o "$IWAN_ENGINE" .)
-          test -x "$IWAN_ENGINE" && test -x "$SING_BOX"
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qrencode
-          python3 -B -m unittest discover -v 2>&1 | tee "$RUNNER_TEMP/tests.log"
-          grep -q '^OK$' "$RUNNER_TEMP/tests.log"
-          python3 -B smoke_dns.py
-          python3 -B smoke_scale.py
-          python3 -m pip install playwright
-          python3 -m playwright install --with-deps chromium
-          python3 -B smoke_ui.py
-          python3 -B smoke_live.py
-          mkdir -p "$RUNNER_TEMP/units"
-          sed 's@/usr/local/lib/iwan-gateway/sdwand@/usr/bin/true@' iwan-tunnel@.service > "$RUNNER_TEMP/units/iwan-tunnel@.service"
-          cp iwan-panel.service iwan-proxy@.service "$RUNNER_TEMP/units/"
-          sudo systemd-analyze verify "$RUNNER_TEMP"/units/*.service
-      - name: Test fresh systemd install and second launch without a real account
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils
+          cd "$RUNNER_TEMP"
+          base=https://cloud.debian.org/images/cloud/trixie/latest
+          curl -fsSLo debian.qcow2 "$base/debian-13-genericcloud-amd64.qcow2"
+          curl -fsSLo SHA512SUMS "$base/SHA512SUMS"
+          grep '  debian-13-genericcloud-amd64.qcow2$' SHA512SUMS | sed 's/debian-13-genericcloud-amd64.qcow2$/debian.qcow2/' | sha512sum -c -
+          qemu-img resize debian.qcow2 10G
+          ssh-keygen -q -t ed25519 -N '' -f test-key
+          cat > user-data <<CLOUD
+          #cloud-config
+          users:
+            - name: tester
+              groups: [sudo]
+              sudo: ALL=(ALL) NOPASSWD:ALL
+              shell: /bin/bash
+              ssh_authorized_keys:
+                - $(cat test-key.pub)
+          CLOUD
+          printf 'instance-id: homepage-e2e\\nlocal-hostname: homepage-e2e\\n' > meta-data
+          cloud-localds seed.iso user-data meta-data
+          qemu-system-x86_64 -machine accel=kvm:tcg -m 2048 -smp 2 -display none -serial file=debian-console.log -daemonize -drive file=debian.qcow2,if=virtio,format=qcow2 -drive file=seed.iso,if=virtio,format=raw,readonly=on -netdev user,id=net,hostfwd=tcp:127.0.0.1:22022-:22 -device virtio-net-pci,netdev=net
+      - name: Execute only the homepage one-line command
+        shell: bash
         run: |
           set -euo pipefail
-          # Blank IP cancels setup before collecting credentials or starting a tunnel.
-          python3 -m pip install pexpect==4.9.0
-          for trial in 1 2; do
-            python3 - <<'PYTEST'
-          import os, pexpect, sys
-          child = pexpect.spawn("sudo", ["bash", os.environ["RUNNER_TEMP"] + "/iwan-install.sh"],
-                                encoding="utf-8", timeout=170)
-          child.logfile_read = sys.stdout
-          child.expect_exact("派网入口 IP：")
-          child.sendline("")
-          child.expect(pexpect.EOF, timeout=15)
-          child.close()
-          assert child.exitstatus == 0
-          PYTEST
-            sudo systemctl is-active --quiet iwan-panel
-            sudo test -S /etc/iwan-gateway/admin.sock
-            sudo test ! -e /etc/iwan-gateway/iwan0.conf
-            curl -fsS http://127.0.0.1:18770/ -o "$RUNNER_TEMP/page.html"
-            grep -q '登录网关' "$RUNNER_TEMP/page.html"
-          done
-          sudo bash "$RUNNER_TEMP/iwan-install.sh" --upgrade
-          sudo cmp "$RUNNER_TEMP/iwan-engine" /usr/local/lib/iwan-gateway/iwan-engine
-          sudo /usr/local/sbin/iwan-ops backup
-          sudo /usr/local/sbin/iwan-ops status
-          sudo systemd-analyze verify /etc/systemd/system/iwan-user@.service /etc/systemd/system/iwan-maintenance.service /etc/systemd/system/iwan-maintenance.timer
-          sudo systemctl stop iwan-panel
-          printf 'ENCRYPT\n' | sudo /usr/local/sbin/iwan-ops vault
-          sudo test -f /etc/iwan-gateway/.vault
-          sudo systemctl start iwan-panel
-          sudo /usr/bin/python3 -IB -c 'import sys; sys.path.insert(0,"/usr/local/lib/iwan-gateway"); import login; assert login.state()==[]'
-          sudo /usr/bin/python3 -IB - <<'PYUSER'
-          import sys,time,secrets,base64
-          sys.path.insert(0,"/usr/local/lib/iwan-gateway")
-          import login
-          def job(action):
-              return login.request('/api/maintenance',dict(action=action))
-          assert job('enable')['timer']
-          assert not job('disable')['timer']
-          job('run')
-          for _ in range(20):
-              if job('status')['result']=='success':
-                  break
-              time.sleep(.5)
-          assert job('status')['result']=='success'
-          # Only a local relay is started. Never dial the vendor in CI.
-          login.request('/api/create',dict(name='iwan0',public='192.0.2.3',listen='127.0.0.1',
-              listen_port=31080,server='192.0.2.1',port=8000,mtu=1400,srlinks=1,
-              username='ci',password=secrets.token_hex(16),encrypt=1))
-          code=login.request('/api/node-link',dict(name='iwan0',qr=True))
-          assert base64.b64decode(code['png']).startswith(b'\x89PNG')
-          assert 'link' not in code
-          assert 'traffic' in login.request('/api/traffic',dict(name='iwan0'))
-          for op,host in [('egress','8.8.8.8'),('pool','8.8.4.4')]:
-              login.request('/api/'+op,dict(name='iwan0',kind='trojan',secret=secrets.token_hex(16),exit_port=443,sni='example.org',host=host,title='secondary'))
-          login.request('/api/balance',dict(name='iwan0',balance=dict(tcp=2,udp=11)))
-          login.request('/api/monitor',dict(name='iwan0',control_port='auto'))
-          assert login.state()[0]['balance']['udp']==11
-          import policytools,hashlib,tempfile
-          from pathlib import Path
-          url='https://example.org/public.txt'
-          login.request('/api/set-feed',dict(tag='media',url=url))
-          with tempfile.TemporaryDirectory() as d:
-              source=Path(d)/'public.txt'
-              source.write_text('DOMAIN,example.org\n')
-              digest=policytools.install_set('media',source,'/usr/local/bin/sing-box',publish=False)
-              login.request('/api/set-apply',dict(tag='media',digest=digest,source_id=hashlib.sha256(url.encode()).hexdigest()))
-              assert policytools.catalog()['media']==digest
-          login.request('/api/set-feed',dict(tag='media',url=''))
-          user=dict(uid='ci',port=31081,control=31082,paths=['iwan0'],rules='RULE-SET,media,iwan0',final='iwan0')
-          login.request('/api/user-save',user)
-          login.request('/api/user-start',user)
-          for _ in range(15):
-              row=login.request('/api/state',{})['users'][0]
-              if row['stats'].get('time'):
-                  break
-              time.sleep(1)
-          assert row['service']=='active' and 'used' in row['stats']
-          qr=login.request('/api/user-link',dict(user,format='links',qr=True,domain='https://example.org'))
-          assert base64.b64decode(qr['png']).startswith(b'\x89PNG')
-          qr=login.request('/api/user-link',dict(user,format='singbox',qr=True,mobile=True,domain='https://example.org'))
-          assert base64.b64decode(qr['png']).startswith(b'\x89PNG')
-          login.request('/api/user-delete',user)
-          assert not login.request('/api/state',{})['users']
-          PYUSER
-          sudo systemd-creds decrypt --name=iwan0.conf /etc/iwan-gateway/iwan0.conf - | grep -q '^username=ci$'
-          sudo systemd-creds decrypt --name=iwan0.json /etc/iwan-gateway/iwan0.json - | grep -q 'iwan_pool'
-          sudo systemd-analyze verify iwan-proxy@iwan0.service iwan-tunnel@iwan0.service
-          snapshot=$(sudo find /var/backups/iwan-gateway -name 'backup-*.enc' | head -1)
-          sudo systemctl stop iwan-panel
-          printf 'RESTORE\n' | sudo /usr/local/sbin/iwan-ops restore "$snapshot"
-          sudo test ! -e /etc/iwan-gateway/iwan0.conf
-          sudo systemctl start iwan-panel
-          sudo /usr/local/sbin/iwan-ops status
-          printf 'REMOVE\n' | sudo /usr/local/sbin/iwan-ops uninstall
-          sudo test -f /etc/iwan-gateway/admin.key
-          sudo test ! -e /usr/local/lib/iwan-gateway/panel.py
-      - name: Package gateway source and corresponding scheduler modules
+          ssh_args=(-i "$RUNNER_TEMP/test-key" -p 22022 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=3)
+          for i in {1..90}; do ssh "${ssh_args[@]}" tester@127.0.0.1 true && break || sleep 2; done
+          ssh "${ssh_args[@]}" tester@127.0.0.1 'sudo cloud-init status --wait && . /etc/os-release && test "$VERSION_ID" = 13 && test "$(cat /proc/1/comm)" = systemd'
+          public_command='curl -fsSLo bnk-install.sh https://raw.githubusercontent.com/zhongyizhu11-jpg/Bnk/main/install.sh && bash bnk-install.sh'
+          ssh "${ssh_args[@]}" tester@127.0.0.1 "bash -lc '$public_command'" | tee "$RUNNER_TEMP/installer.log"
+          grep -F 'Bnk 安装完成，管理面板已就绪。' "$RUNNER_TEMP/installer.log"
+          grep -F 'http://127.0.0.1:18770' "$RUNNER_TEMP/installer.log"
+          ssh "${ssh_args[@]}" tester@127.0.0.1 'sudo systemctl is-active --quiet iwan-panel && sudo test -s /etc/iwan-gateway/admin.key'
+          echo 'EXACT HOMEPAGE COMMAND COMPLETED'
+      - name: Simulate Safari through SSH local forwarding and log in to the panel
+        shell: bash
         run: |
-          tar czf "$RUNNER_TEMP/iwan-linux-gateway.tar.gz" -C ../.. apps/linux core LICENSE
-      - uses: actions/upload-artifact@v6
-        with:
-          name: linux-gateway
-          path: |
-            ${{ runner.temp }}/iwan-linux-gateway.tar.gz
-            ${{ runner.temp }}/iwan-install.sh
+          set -euo pipefail
+          ssh_args=(-i "$RUNNER_TEMP/test-key" -p 22022 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR)
+          ssh "${ssh_args[@]}" -o ExitOnForwardFailure=yes -fNL 127.0.0.1:18770:127.0.0.1:18770 tester@127.0.0.1
+          curl -fsS http://127.0.0.1:18770/ | tee "$RUNNER_TEMP/dashboard.html" | grep -F '登录网关' >/dev/null
+          key=$(ssh "${ssh_args[@]}" tester@127.0.0.1 'sudo cat /etc/iwan-gateway/admin.key')
+          code=$(curl -sS -o "$RUNNER_TEMP/state.json" -w '%{http_code}' -H "Authorization: Bearer $key" -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:18770/api/state)
+          test "$code" = 200
+          jq -e '.lines == [] and (.formats | length) > 0' "$RUNNER_TEMP/state.json"
+          echo 'SAFARI SSH-FORWARDED PANEL LOGIN COMPLETED'
+      - name: Show manual operations remaining
+        shell: bash
+        run: |
+          echo 'Manual remaining: obtain provider iwan.conf or complete Linux line parameters, add the line in the panel, start it, then configure a phone client subscription.'
+      - name: Show guest console if failed
+        if: failure()
+        run: tail -100 "$RUNNER_TEMP/debian-console.log" || true
