@@ -1,5 +1,8 @@
 name: Fresh VPS homepage command E2E
-on: [workflow_dispatch]
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/linux.yml']
 permissions:
   contents: read
 jobs:
