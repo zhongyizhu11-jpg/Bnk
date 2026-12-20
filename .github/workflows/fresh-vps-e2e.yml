@@ -1,0 +1,66 @@
+name: Fresh Debian 13 homepage install E2E
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  debian13:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Start clean Debian 13 VM
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils
+          cd "$RUNNER_TEMP"
+          base=https://cloud.debian.org/images/cloud/trixie/latest
+          curl -fsSLo debian.qcow2 "$base/debian-13-genericcloud-amd64.qcow2"
+          curl -fsSLo SHA512SUMS "$base/SHA512SUMS"
+          grep '  debian-13-genericcloud-amd64.qcow2$' SHA512SUMS | sed 's/debian-13-genericcloud-amd64.qcow2$/debian.qcow2/' | sha512sum -c -
+          qemu-img resize debian.qcow2 10G
+          ssh-keygen -q -t ed25519 -N '' -f test-key
+          cat > user-data <<CLOUD
+          #cloud-config
+          users:
+            - name: tester
+              groups: [sudo]
+              sudo: ALL=(ALL) NOPASSWD:ALL
+              shell: /bin/bash
+              ssh_authorized_keys:
+                - $(cat test-key.pub)
+          CLOUD
+          printf 'instance-id: homepage-e2e\\nlocal-hostname: homepage-e2e\\n' > meta-data
+          cloud-localds seed.iso user-data meta-data
+          qemu-system-x86_64 -machine accel=tcg -m 2048 -smp 2 -display none -serial file=debian-console.log -daemonize -drive file=debian.qcow2,if=virtio,format=qcow2 -drive file=seed.iso,if=virtio,format=raw,readonly=on -netdev user,id=net,hostfwd=tcp:127.0.0.1:22022-:22 -device virtio-net-pci,netdev=net
+      - name: Run only the public homepage command
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh_args=(-i "$RUNNER_TEMP/test-key" -p 22022 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=3)
+          for i in {1..120}; do ssh "${ssh_args[@]}" tester@127.0.0.1 true && break || sleep 2; done
+          ssh "${ssh_args[@]}" tester@127.0.0.1 'sudo cloud-init status --wait && . /etc/os-release && test "$VERSION_ID" = 13 && test "$(cat /proc/1/comm)" = systemd'
+          ssh "${ssh_args[@]}" tester@127.0.0.1 'curl -fsSLo bnk-install.sh https://raw.githubusercontent.com/zhongyizhu11-jpg/Bnk/main/install.sh && bash bnk-install.sh' | tee "$RUNNER_TEMP/installer.log"
+          grep -F 'Bnk 安装完成，管理面板已就绪。' "$RUNNER_TEMP/installer.log"
+          ssh "${ssh_args[@]}" tester@127.0.0.1 'sudo systemctl is-active --quiet iwan-panel && sudo test -s /etc/iwan-gateway/admin.key'
+      - name: Log in through the same SSH forwarding Safari uses
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh_args=(-i "$RUNNER_TEMP/test-key" -p 22022 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR)
+          ssh "${ssh_args[@]}" -o ExitOnForwardFailure=yes -fNL 127.0.0.1:18770:127.0.0.1:18770 tester@127.0.0.1
+          curl -fsS http://127.0.0.1:18770/ | grep -F '登录网关' >/dev/null
+          key=$(ssh "${ssh_args[@]}" tester@127.0.0.1 'sudo cat /etc/iwan-gateway/admin.key')
+          code=$(curl -sS -o "$RUNNER_TEMP/state.json" -w '%{http_code}' -H "Authorization: Bearer $key" -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:18770/api/state)
+          test "$code" = 200
+          jq -e '.lines == [] and (.formats | length) > 0' "$RUNNER_TEMP/state.json"
+          echo 'EXACT COMMAND, PANEL, SSH FORWARD, AND AUTHENTICATED LOGIN PASSED'
+      - name: Show remaining manual steps
+        run: echo 'Remaining manual work: add a provider iwan.conf or complete line parameters, start the line, and import a phone subscription.'
+      - name: Show guest console on failure
+        if: failure()
+        run: tail -100 "$RUNNER_TEMP/debian-console.log" || true
