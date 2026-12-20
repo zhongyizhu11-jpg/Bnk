@@ -5,7 +5,7 @@ permissions:
 jobs:
   debian13:
     runs-on: ubuntu-24.04
-    timeout-minutes: 22
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
         with:
@@ -35,13 +35,13 @@ jobs:
           CLOUD
           printf 'instance-id: homepage-e2e\\nlocal-hostname: homepage-e2e\\n' > meta-data
           cloud-localds seed.iso user-data meta-data
-          qemu-system-x86_64 -machine accel=kvm:tcg -m 2048 -smp 2 -display none -serial file=debian-console.log -daemonize -drive file=debian.qcow2,if=virtio,format=qcow2 -drive file=seed.iso,if=virtio,format=raw,readonly=on -netdev user,id=net,hostfwd=tcp:127.0.0.1:22022-:22 -device virtio-net-pci,netdev=net
+          qemu-system-x86_64 -machine accel=tcg -m 2048 -smp 2 -display none -serial file=debian-console.log -daemonize -drive file=debian.qcow2,if=virtio,format=qcow2 -drive file=seed.iso,if=virtio,format=raw,readonly=on -netdev user,id=net,hostfwd=tcp:127.0.0.1:22022-:22 -device virtio-net-pci,netdev=net
       - name: Execute only the homepage one-line command
         shell: bash
         run: |
           set -euo pipefail
           ssh_args=(-i "$RUNNER_TEMP/test-key" -p 22022 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=3)
-          for i in {1..90}; do ssh "${ssh_args[@]}" tester@127.0.0.1 true && break || sleep 2; done
+          for i in {1..120}; do ssh "${ssh_args[@]}" tester@127.0.0.1 true && break || sleep 2; done
           ssh "${ssh_args[@]}" tester@127.0.0.1 'sudo cloud-init status --wait && . /etc/os-release && test "$VERSION_ID" = 13 && test "$(cat /proc/1/comm)" = systemd'
           public_command='curl -fsSLo bnk-install.sh https://raw.githubusercontent.com/zhongyizhu11-jpg/Bnk/main/install.sh && bash bnk-install.sh'
           ssh "${ssh_args[@]}" tester@127.0.0.1 "bash -lc '$public_command'" | tee "$RUNNER_TEMP/installer.log"
@@ -63,8 +63,7 @@ jobs:
           echo 'SAFARI SSH-FORWARDED PANEL LOGIN COMPLETED'
       - name: Show manual operations remaining
         shell: bash
-        run: |
-          echo 'Manual remaining: obtain provider iwan.conf or complete Linux line parameters, add the line in the panel, start it, then configure a phone client subscription.'
+        run: echo 'Manual remaining: obtain provider iwan.conf or complete Linux line parameters, add the line in the panel, start it, then configure a phone client subscription.'
       - name: Show guest console if failed
         if: failure()
         run: tail -100 "$RUNNER_TEMP/debian-console.log" || true
